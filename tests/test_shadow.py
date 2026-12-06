@@ -168,3 +168,11 @@ def test_dry_report_llama_on_event_solo_con_relevantes():
     dry_report(items, "NVDA", TICKERS, client=client, min_confidence=0.6,
                on_event=lambda c, it: vistos.append((c.direction, it["title"], it["published_at"])))
     assert vistos == [("positive", "Nvidia signs supply deal with Microsoft", "2026-12-07T17:55:00+00:00")]
+
+
+def test_sin_grupo_comparable_usa_volatilidad_del_valor(tmp_path):
+    rec = handle(runner(tmp_path), group=None, event_type="gobierno",
+                 title="US weighs new chip export rules")
+    assert rec["range"]["typical_from"] == "volatilidad" and rec["range"]["group"] is None
+    # EVENTS no trae ratio: 2% diario × 2 por defecto, marcado poco fiable
+    assert rec["range"]["typical"] == pytest.approx(0.04) and not rec["range"]["reliable"]

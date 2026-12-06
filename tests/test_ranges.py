@@ -9,8 +9,8 @@ import pytest
 from twn.backtest.reaction import Bar
 from twn.market_hours import NY_TZ
 from twn.prices import Snapshot, build_snapshot, daily_vol, fetch_snapshot
-from twn.ranges import (ReactionStats, compute_range, format_range, group_for, load_events,
-                        reaction_stats)
+from twn.ranges import (RatioStats, ReactionStats, compute_range, format_range, group_for,
+                        load_events, ratio_stats, reaction_stats)
 
 UTC = timezone.utc
 
@@ -154,8 +154,19 @@ def test_reaction_stats_poco_fiable_y_vacio():
 def test_group_for():
     assert group_for(form="8-K", items=["2.02", "9.01"]) == "2.02 resultados"
     assert group_for(form="6-K") == "6-K (sin items)"
-    assert group_for(event_type="resultados") == "2.02 resultados"
-    assert group_for(event_type="desconocido") == "8.01 otros eventos"
+    assert group_for(event_type="resultados", title="Nvidia Q3 earnings beat") == "2.02 resultados"
+    assert group_for(event_type="acuerdo") == "1.01 acuerdo material"
+    assert group_for(event_type="directivos") == "5.02 cambios en directivos"
+    # Sin grupo comparable: None (se usa la volatilidad del valor), nunca el 8.01 de cajón
+    for tipo in ("gobierno", "regulacion", "demanda", "otro", "desconocido", None):
+        assert group_for(event_type=tipo, title="x") is None
+
+
+def test_group_for_resultados_que_no_son_resultados():
+    # Casos de la prueba real: matriculaciones de TSLA no son un 8-K de resultados
+    assert group_for(event_type="resultados",
+                     title="Tesla Europe registrations jump 63% in November") is None
+    assert group_for(event_type="resultados", title="Microsoft raises full-year guidance") == "2.02 resultados"
 
 
 def test_load_events(tmp_path):
@@ -179,12 +190,28 @@ STATS = ReactionStats("2.02 resultados", "post", 168, 0.07, 0.15, True)
 def test_positivo_zona_de_compra():
     r = compute_range(snap(), "positive", STATS, stop_pct=0.05)
     assert r["action"] == "zona_compra"
-    assert r["entry_low"] == pytest.approx(102 * 0.99)
-    assert r["entry_high"] == pytest.approx(102 * 1.005)
+    assert r["entry_low"] == pytest.approx(round(102 * (1 - 0.07 / 4), 2))
+    assert r["entry_high"] == pytest.approx(round(102 * (1 + 0.07 / 8), 2))
     assert r["no_chase_above"] == pytest.approx(107.0)
     assert r["stop"] == pytest.approx(96.9)
     assert r["entry_low"] < r["entry_high"] <= r["no_chase_above"]
-    assert r["reliable"] and not r["stop_in_noise"]
+    # Stop del 5% con una reacción típica de ±7%: 96,9 cae dentro del rango 93-107
+    assert r["reliable"] and r["stop_in_noise"]
+
+
+def test_stop_fuera_del_rango_tipico_no_avisa():
+    pequeño = ReactionStats("5.02 cambios en directivos", None, 50, 0.02, 0.04, True)
+    r = compute_range(snap(price=100.5, vol=0.01), "positive", pequeño, stop_pct=0.05)
+    assert r["stop"] < r["typical_low"] and not r["stop_in_noise"]
+
+
+def test_zona_depende_del_tipo_de_evento():
+    grande = compute_range(snap(price=101.0), "positive", STATS, stop_pct=0.05)
+    pequeño = compute_range(snap(price=101.0), "positive",
+                            ReactionStats("5.02 cambios en directivos", None, 50, 0.03, 0.06, True),
+                            stop_pct=0.05)
+    assert grande["entry_low"] < pequeño["entry_low"]
+    assert grande["no_chase_above"] > pequeño["no_chase_above"]
 
 
 def test_positivo_ya_descontado():
@@ -193,7 +220,7 @@ def test_positivo_ya_descontado():
 
 
 def test_zona_de_compra_no_supera_el_techo():
-    r = compute_range(snap(price=106.9, vol=0.05), "positive", STATS, stop_pct=0.05)
+    r = compute_range(snap(price=106.5, vol=0.05), "positive", STATS, stop_pct=0.05)
     assert r["entry_high"] == pytest.approx(107.0)
 
 
@@ -211,9 +238,34 @@ def test_negativo_con_posicion_zona_para_reducir():
 def test_sin_historico_usa_volatilidad_y_marca_poco_fiable():
     r = compute_range(snap(), "positive", None, stop_pct=0.05)
     assert r["typical_from"] == "volatilidad" and r["n"] == 0 and not r["reliable"]
-    assert r["no_chase_above"] == pytest.approx(102.0)   # 100 * (1 + 2%): ya descontado
-    assert r["action"] == "ya_descontado"
+    # Sin ratio histórico: 2% diario × 2 (día con noticia) = ±4%
+    assert r["typical"] == pytest.approx(0.04) and r["no_chase_above"] == pytest.approx(104.0)
+    assert r["action"] == "zona_compra"
     assert any("poco fiable" in line for line in format_range(r, 20))
+
+
+def test_sin_grupo_usa_volatilidad_del_valor_por_ratio():
+    ratio = RatioStats("NVDA", 30, 3.0, 6.0, True)
+    r = compute_range(snap(vol=0.02), "positive", None, stop_pct=0.05, ratio=ratio)
+    assert r["typical"] == pytest.approx(0.06) and r["p90"] == pytest.approx(0.12)
+    assert r["n"] == 30 and r["reliable"]
+    txt = "\n".join(format_range(r, 20))
+    assert "× 3,0" in txt and "de NVDA" in txt and "N=30" in txt and "poco fiable" not in txt
+
+
+def test_ratio_stats_propio_o_de_todas_sin_look_ahead():
+    def e(t, ticker, ratio):
+        return {"t_utc": t, "ticker": ticker, "ratio": ratio, "abn_d0": 0.0, "timing": "post",
+                "groups": []}
+    evs = [e(T0 + timedelta(days=i), "NVDA", 3.0) for i in range(5)]
+    evs += [e(T0 + timedelta(days=i), "AMD", 1.0) for i in range(5)]
+    evs.append(e(T0 + timedelta(days=99), "NVDA", 50.0))   # posterior: no cuenta
+    fin = T0 + timedelta(days=30)
+    propio = ratio_stats(evs, fin, 5, ticker="NVDA")
+    assert propio.scope == "NVDA" and propio.n == 5 and propio.median == pytest.approx(3.0)
+    todas = ratio_stats(evs, fin, 11, ticker="NVDA")
+    assert todas.scope == "todas" and todas.n == 10 and not todas.reliable
+    assert ratio_stats([], fin, 5, ticker="NVDA") is None
 
 
 def test_stop_dentro_del_ruido():

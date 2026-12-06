@@ -18,7 +18,7 @@ from pathlib import Path
 from twn.backtest.reaction import Bar
 from twn.market_hours import NY_TZ, regular_session
 from twn.prices import Snapshot, fetch_snapshot
-from twn.ranges import compute_range, format_range, reaction_stats
+from twn.ranges import compute_range, format_range, ratio_stats, reaction_stats
 
 HEADER = "🧪 PRUEBA · modo sombra · no operar"
 ARROW = {"positive": "▲", "negative": "▼", "neutral": "•"}
@@ -182,7 +182,7 @@ class ShadowRunner:
         return self._snaps[ticker]
 
     def handle(self, *, ticker: str, source: str, title: str, published_at: str | None,
-               direction: str, group: str, confidence: float | None = None,
+               direction: str, group: str | None, confidence: float | None = None,
                event_type: str | None = None, reason: str = "") -> dict | None:
         """Aviso sombra para una noticia ya clasificada. None si ya estaba, es vieja o no hay precio."""
         if self.log.seen(record_key(ticker, source, title)):
@@ -198,10 +198,12 @@ class ShadowRunner:
         snap = self._snapshot(ticker, now)
         if snap is None:
             return None
-        stats = reaction_stats(self.events, group, before=now, min_n=self.min_n,
-                               timing=timing_at(now))
+        # group None = no hay un tipo de presentación comparable: volatilidad del propio valor
+        stats = (reaction_stats(self.events, group, before=now, min_n=self.min_n,
+                                timing=timing_at(now)) if group else None)
+        ratio = ratio_stats(self.events, before=now, min_n=self.min_n, ticker=ticker)
         rng = compute_range(snap, direction, stats, stop_pct=self.stop_pct,
-                            held=ticker in self.held)
+                            held=ticker in self.held, ratio=ratio)
         rec = make_record(ticker=ticker, source=source, title=title, published_at=published_at,
                           direction=direction, confidence=confidence, event_type=event_type,
                           reason=reason, snap=snap, rng=rng, created_utc=now)
