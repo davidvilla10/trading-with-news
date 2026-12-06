@@ -29,5 +29,5 @@ Cortos y apalancamiento bloqueados.
 
 ## Cautelas
 - Verifica los CIK de `settings.yaml` en sec.gov.
-- El horario no conoce festivos de EE. UU. (TODO).
+- El horario tiene festivos y cierres anticipados de NYSE solo para 2026-2027: amplía `twn/market_hours.py` antes de 2028.
 - Nunca subas `.env` a Git.
