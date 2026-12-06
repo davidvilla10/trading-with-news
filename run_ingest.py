@@ -6,6 +6,9 @@ Uso:  python run_ingest.py               un ciclo (guarda y avisa por Telegram)
       python run_ingest.py --dry-run --llm             además clasifica con el LLM (gasta API)
       python run_ingest.py --dry-run --llm --no-cache  vuelve a clasificar aunque ya estén en caché
       python run_ingest.py --dry-run --fixture F.json  usa noticias de Finnhub guardadas (sin red)
+      python run_ingest.py --dry-run --llm --shadow    modo sombra: avisos de PRUEBA con rango de
+                                                       precio, solo impresos y guardados en
+                                                       data/shadow/alerts.jsonl (no se envían)
 
 - EDGAR: solo los formularios de ingest.forms (8-K, 6-K...).
 - Finnhub: se guarda todo; a Telegram solo van titulares que pasan el prefiltro (no genéricos y
@@ -38,6 +41,7 @@ fixture = _arg_value("--fixture")
 dry = "--dry-run" in sys.argv or fixture is not None   # con fixture nunca se guarda ni envía
 loop = "--loop" in sys.argv
 use_llm = "--llm" in sys.argv and dry                   # de momento el LLM solo en modo prueba
+use_shadow = "--shadow" in sys.argv and dry             # el modo sombra nunca envía ni toca la BD
 cfg, env = load_settings(), load_env()
 lcfg = cfg.get("llm", {})
 usage = Usage()   # tokens del LLM en esta ejecución (para estimar el coste)
@@ -55,6 +59,45 @@ token, chat = env.get("TELEGRAM_BOT_TOKEN"), env.get("TELEGRAM_CHAT_ID")
 conn = None if dry else connect()
 
 
+def _shadow_runner():
+    if not use_shadow:
+        return None
+    from twn.ranges import load_events
+    from twn.shadow import ShadowLog, ShadowRunner
+    path = ROOT / "data" / "backtest" / "events.csv"
+    events = load_events(path) if path.exists() else []
+    if not events:
+        print("Modo sombra sin backtest (data/backtest/events.csv): los rangos usan solo la "
+              "volatilidad y salen como poco fiables. Ejecuta python run_backtest.py")
+    return ShadowRunner(cfg, ShadowLog(ROOT / "data" / "shadow" / "alerts.jsonl"), events)
+
+
+shadow = _shadow_runner()
+
+
+def _shadow(**kw) -> None:
+    """Pasa una noticia al modo sombra. Un fallo aquí no para el ciclo."""
+    if shadow is None:
+        return
+    try:
+        shadow.handle(**kw)
+    except Exception as e:
+        print(f"[{kw.get('ticker')}] sombra: error {type(e).__name__}: {e}")
+
+
+def _on_llm_event(ticker: str):
+    from twn.ranges import group_for
+
+    def cb(c, it) -> None:
+        if c.ticker != ticker:   # el titular habla sobre todo de otra empresa: no se mezcla
+            return
+        _shadow(ticker=ticker, source=f"Finnhub {it.get('publisher') or ''}".strip(),
+                title=it["title"], published_at=it.get("published_at"), direction=c.direction,
+                group=group_for(event_type=c.event_type), confidence=c.confidence,
+                event_type=c.event_type, reason=c.reason)
+    return cb
+
+
 def _llm_client():
     if not use_llm:
         return None
@@ -69,7 +112,8 @@ def _print_dry(ticker: str, items: list[dict], client) -> None:
     for line in dry_report(items, ticker, list(cfg["watchlist"]), client=client,
                            model=lcfg.get("model"), effort=lcfg.get("effort"),
                            min_confidence=lcfg.get("min_confidence", 0.0), usage=usage,
-                           first_pass_model=lcfg.get("first_pass_model") or None, cache=llm_cache):
+                           first_pass_model=lcfg.get("first_pass_model") or None, cache=llm_cache,
+                           on_event=_on_llm_event(ticker) if shadow else None):
         print(line)
 
 
@@ -130,6 +174,13 @@ def run_edgar(seed: bool) -> int:
             labels = label_items(it["items"])
             if dry:
                 print(f"[{ticker}] SEC {it['published_at']} {it['form']} {','.join(it['items'])} {labels}".rstrip())
+                if shadow:   # sin LLM para presentaciones: dirección neutral, solo información
+                    from twn.ranges import group_for
+                    _shadow(ticker=ticker, source=f"SEC {it['form']}",
+                            title=f"{it['form']} {','.join(it['items'])} {labels} {it['published_at']}".strip(),
+                            published_at=it["published_at"], direction="neutral",
+                            group=group_for(form=it["form"], items=it["items"]),
+                            event_type=labels or None)
                 continue
             nid = insert_news(conn, source="edgar", external_id=it["external_id"], ticker=ticker,
                               title=it["title"], url=it["url"], published_at=it["published_at"],

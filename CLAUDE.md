@@ -37,4 +37,4 @@ Diseño completo: documento "trading-with-news: diseño v1". Estado y comandos: 
 
 ## Limitaciones conocidas (pendientes)
 - `market_hours.py`: festivos NYSE solo para 2026-2027 (fuera de esos años avisa en el log y solo excluye fines de semana).
-- Fase 2 pendiente: clasificador LLM, capa de precios intradía, modo sombra.
+- Fase 2 pendiente: acumular y evaluar semanas de modo sombra (`run_shadow.py`). El precio es el último de Yahoo más cierres diarios, no velas intradía.
