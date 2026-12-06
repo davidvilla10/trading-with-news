@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 
-from twn.filter.llm import FIRST_PASS_MODEL, DEFAULT_MODEL, LLMError, Usage
+from twn.filter.llm import DEFAULT_MODEL, ESCALATE_BELOW, FIRST_PASS_MODEL, LLMError, Usage
 from twn.filter.pipeline import classify_cached, screen
 
 
@@ -18,11 +18,13 @@ class Config:
     model: str
     first_pass_model: str | None = None
     summary_chars: int = 500
+    escalate_below: float = ESCALATE_BELOW
 
 
 CONFIGS = {
     "opus": Config("opus", DEFAULT_MODEL),
     "haiku_opus": Config("haiku_opus", DEFAULT_MODEL, FIRST_PASS_MODEL),
+    "haiku_opus_07": Config("haiku_opus_07", DEFAULT_MODEL, FIRST_PASS_MODEL, escalate_below=0.7),
     "haiku": Config("haiku", FIRST_PASS_MODEL),
     "haiku_titulos": Config("haiku_titulos", FIRST_PASS_MODEL, summary_chars=0),
 }
@@ -57,7 +59,8 @@ def run_config(cfg: Config, news: dict[str, list[dict]], tickers: list[str], *, 
             res, _, _ = classify_cached(batch, ticker, tickers, client=client, model=cfg.model,
                                         effort=effort, first_pass_model=cfg.first_pass_model,
                                         cache=cache, usage=run.usage,
-                                        summary_chars=cfg.summary_chars)
+                                        summary_chars=cfg.summary_chars,
+                                        escalate_below=cfg.escalate_below)
         except LLMError as e:
             run.errors.append(f"{ticker}: {e}")
             continue
