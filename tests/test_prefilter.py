@@ -42,3 +42,46 @@ def test_must_mention_company():
 def test_every_watchlist_ticker_has_aliases():
     from twn.config import load_settings
     assert set(load_settings()["watchlist"]) <= set(ALIASES)
+
+
+def test_buy_advice_variants_from_real_run():
+    # Se colaron en el dry-run real del 2026-12-06
+    for t in ["Is Nvidia Stock a Buy Below $140?",
+              "Nvidia Is Down 30%. Time to Load Up?",
+              "This AI Chip Stock Is a No-Brainer Buy",
+              "Micron: Buy, Sell, or Hold?",
+              "Is Tesla Stock Cheap Right Now?",
+              "Steve Jobs Once Said Apple Should Never Do This",
+              "Top AI Stocks for December"]:
+        assert generic_reason(t) is not None, t
+
+
+def test_real_news_still_passes():
+    for t, tk in [("Goldman Sachs upgrades Micron to Buy on memory pricing", "MU"),
+                  ("Nvidia delays 10-Q filing, cites material weaknesses", "NVDA"),
+                  ("Palantir says it was target of Chinese espionage", "PLTR"),
+                  ("Musk proposes SpaceX-Tesla merger", "TSLA")]:
+        assert prefilter(t, "", tk).keep, t
+
+
+def test_article_about_other_company_is_dropped_in_every_other_feed():
+    title = "ASML warns of slower EUV orders in 2027"
+    summary = "ASML, which supplies TSMC and Intel, said orders would slow."
+    assert prefilter(title, summary, "ASML").keep
+    for tk in ("TSM", "INTC", "TSLA"):
+        v = prefilter(title, summary, tk)
+        assert not v.keep, tk
+    # titular sin empresa: decide quién aparece primero en el resumen
+    t2 = "Chip stocks slide on export fears"
+    s2 = "Nvidia fell 4%, while AMD and Broadcom also dropped."
+    assert prefilter(t2, s2, "NVDA").keep
+    assert prefilter(t2, s2, "AMD").reason == "trata de otra empresa"
+    # titular con dos empresas: pasa en ambas
+    t3 = "Nvidia and AMD both hit by new China export rules"
+    assert prefilter(t3, "", "NVDA").keep and prefilter(t3, "", "AMD").keep
+
+
+def test_first_mentioned():
+    from twn.filter.prefilter import first_mentioned
+    assert first_mentioned("Microsoft and Nvidia sign deal") == "MSFT"
+    assert first_mentioned("Nothing here") is None
