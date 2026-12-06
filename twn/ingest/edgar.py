@@ -4,9 +4,12 @@ SEC exige un User-Agent identificable (SEC_USER_AGENT en .env) y máx. ~10 req/s
 """
 from __future__ import annotations
 import re
+import time
 import urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
+
+from twn.ingest.net import RateLimiter, with_retries
 
 NS = {"a": "http://www.w3.org/2005/Atom"}
 BASE = "https://www.sec.gov/cgi-bin/browse-edgar"
@@ -44,10 +47,23 @@ def _to_utc_iso(s: str) -> str | None:
         return None
 
 
-def fetch(url: str, user_agent: str, timeout: int = 15) -> str:
-    req = urllib.request.Request(url, headers={"User-Agent": user_agent})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read().decode("utf-8", "replace")
+# Máx. ~10 req/s según la SEC: 0.15 s entre peticiones (≈6,7/s) deja margen. Incluye reintentos.
+SEC_LIMITER = RateLimiter(0.15)
+_DEFAULT = object()
+
+
+def fetch(url: str, user_agent: str, timeout: int = 15, *, attempts: int = 3,
+          base_delay_s: float = 1.0, limiter=_DEFAULT, sleep=time.sleep) -> str:
+    """Descarga con reintentos ante fallos puntuales (DNS, timeout, 429/5xx)."""
+    limiter = SEC_LIMITER if limiter is _DEFAULT else limiter
+
+    def _get() -> str:
+        req = urllib.request.Request(url, headers={"User-Agent": user_agent})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.read().decode("utf-8", "replace")
+
+    return with_retries(_get, attempts=attempts, base_delay_s=base_delay_s,
+                        limiter=limiter, label="SEC", sleep=sleep)
 
 
 # Etiquetas orientativas de los "Items" de un 8-K (no sustituyen al clasificador LLM).

@@ -6,9 +6,12 @@ El token NUNCA debe aparecer en logs ni mensajes: se redacta en los errores.
 from __future__ import annotations
 import json
 import re
+import time
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
+
+from twn.ingest.net import RateLimiter, with_retries
 
 BASE = "https://finnhub.io/api/v1/company-news"
 
@@ -54,9 +57,39 @@ def keyword_hits(text: str, keywords: list[str]) -> list[str]:
     return hits
 
 
-def fetch(url: str, timeout: int = 15) -> str:
-    with urllib.request.urlopen(url, timeout=timeout) as r:
-        return r.read().decode("utf-8", "replace")
+# Plan gratuito: 60 llamadas/min → 1 s entre peticiones, reintentos incluidos.
+FINNHUB_LIMITER = RateLimiter(1.0)
+_DEFAULT = object()
+
+
+class FinnhubError(Exception):
+    """Error final de Finnhub con el mensaje ya redactado (sin el token)."""
+
+
+def _token_of(url: str) -> str:
+    return (urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).get("token") or [""])[0]
+
+
+def fetch(url: str, timeout: int = 15, *, attempts: int = 3, base_delay_s: float = 1.0,
+          limiter=_DEFAULT, sleep=time.sleep) -> str:
+    """Descarga con reintentos ante fallos puntuales (DNS, timeout, 429/5xx).
+
+    Si al final falla, lanza FinnhubError con el token redactado y sin encadenar la
+    excepción original (que puede llevar la URL completa con el token).
+    """
+    limiter = FINNHUB_LIMITER if limiter is _DEFAULT else limiter
+    token = _token_of(url)
+
+    def _get() -> str:
+        with urllib.request.urlopen(url, timeout=timeout) as r:
+            return r.read().decode("utf-8", "replace")
+
+    try:
+        return with_retries(_get, attempts=attempts, base_delay_s=base_delay_s, limiter=limiter,
+                            label="Finnhub", describe=lambda e: redact(str(e), token), sleep=sleep)
+    except Exception as e:
+        msg = redact(f"{type(e).__name__}: {e}", token)
+        raise FinnhubError(msg) from None
 
 
 def redact(msg: str, token: str) -> str:
