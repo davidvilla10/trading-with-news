@@ -15,10 +15,13 @@ import json
 from dataclasses import dataclass, field
 
 DEFAULT_MODEL = "claude-opus-5-5"
+# Un cambio de recomendación de analista nunca pasa de aquí (se aplica también en código).
+ANALYST_MAX_CONFIDENCE = 0.75
 # Súbelo al cambiar SYSTEM o el esquema: invalida la caché de clasificaciones anteriores.
-PROMPT_VERSION = 3
+PROMPT_VERSION = 4
 DEFAULT_EFFORT = "low"          # clasificar titulares no necesita razonamiento profundo
-EVENT_TYPES = ("acuerdo", "gobierno", "regulacion", "resultados", "directivos", "demanda", "otro")
+EVENT_TYPES = ("acuerdo", "gobierno", "regulacion", "resultados", "directivos", "demanda", "analista",
+               "otro")
 DIRECTIONS = ("positive", "negative", "neutral")
 NO_TICKER = "NINGUNO"
 # Precio en dólares por millón de tokens (entrada, salida), de la página de precios de Anthropic.
@@ -46,16 +49,20 @@ Criterios:
 - relevant=true solo si es un hecho nuevo y concreto sobre la empresa: acuerdos o contratos,
   decisiones de gobierno (aranceles, exportación, subvenciones), regulación o investigaciones,
   resultados o previsiones, cambios de directivos, demandas, adquisiciones, fallos de producto.
-- relevant=false para opinión, análisis genérico, listas de acciones, predicciones, recomendaciones
-  de analistas sin hecho nuevo, noticias de otra empresa que solo la mencionan, o refritos.
+- relevant=false para opinión, análisis genérico, listas de acciones, predicciones, noticias de
+  otra empresa que solo la mencionan, o refritos.
+- Analistas: un precio objetivo, un "potencial del X%" o la opinión de un analista ("Why One
+  Analyst Sees 60% Upside in X") NO son noticia de la empresa: relevant=false. Solo un cambio de
+  recomendación (upgrade/downgrade) de un banco o casa de análisis importante puede ser
+  relevante, con event_type=analista y confianza máxima 0.75.
 - ticker: el ticker de la lista al que afecta principalmente, o NINGUNO.
 - direction: positive / negative / neutral para la cotización de ese ticker.
 - confidence: de 0 a 1, lo seguro que estás de relevant y direction juntos. Usa esta escala fija
   y puntúa cada titular por separado, sin compararlo con los demás del lote:
   0.9 = hecho confirmado y concreto con efecto claro en la cotización (resultados, contrato grande,
         sanción, investigación oficial, salida del CEO);
-  0.75 = hecho concreto con efecto probable (mejora o rebaja de un analista importante, datos
-        de ventas o matriculaciones, plazos de un producto clave, acuerdo mediano);
+  0.75 = hecho concreto con efecto probable (cambio de recomendación de un banco importante,
+        datos de ventas o matriculaciones, plazos de un producto clave, acuerdo mediano);
   0.6 = hecho concreto con efecto posible pero incierto;
   0.4 = rumor, opinión con algún dato nuevo o hecho menor;
   0.2 = sin hecho nuevo.
@@ -174,6 +181,8 @@ def parse_results(text: str, ids: list[str], tickers: list[str]) -> dict[str, Cl
                     or r["direction"] not in DIRECTIONS:
                 continue
             conf = min(1.0, max(0.0, float(r["confidence"])))
+            if r["event_type"] == "analista":
+                conf = min(conf, ANALYST_MAX_CONFIDENCE)   # una opinión nunca pesa como un hecho
             relevant = bool(r["relevant"]) and r["ticker"] != NO_TICKER
             out[cid] = Classification(cid, relevant, r["ticker"], r["event_type"], r["direction"],
                                       conf, str(r["reason"])[:200])

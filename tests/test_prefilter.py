@@ -103,3 +103,16 @@ def test_screen_counts_near_duplicates():
     kept, dropped = screen(items, "NVDA")
     assert [k["title"] for k in kept] == ["Nvidia delays 10-Q filing", "Nvidia wins Pentagon contract"]
     assert dropped["casi duplicado"] == 1
+
+
+def test_analyst_opinion_dropped_but_rating_changes_pass():
+    for t in ["Why One Wall Street Analyst Sees 60% Upside in Broadcom",   # modo sombra 2026-12-06
+              "Analyst sees 25% upside for Nvidia",
+              "Broadcom stock has 40% upside, says analyst",
+              "Morgan Stanley raises Nvidia price target to $200"]:
+        assert generic_reason(t) == "opinión de analista", t
+    for t in ["Goldman Sachs upgrades Micron to Buy",
+              "Goldman upgrades Micron to Buy, raises price target to $150",
+              "Bank of America downgrades Tesla to Underperform",
+              "Nvidia shares jump 5% after earnings beat"]:
+        assert generic_reason(t) is None, t

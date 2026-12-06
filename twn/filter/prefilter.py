@@ -54,10 +54,21 @@ GENERIC_PATTERNS: list[tuple[str, str]] = [
     ("cripto", r"\b(bitcoin|ethereum|crypto|xrp)\b"),
     ("fondos", r"\betfs?\b|\bvanguard\b"),
     ("resumen semanal", r"\bthis week in\b|\bwhat to watch\b|\bweek ahead\b"),
+    # Opiniones de analistas: precio objetivo o "potencial" sin cambio de recomendación.
+    # Un upgrade/downgrade ("Goldman upgrades Micron to Buy") no casa y sigue pasando.
+    ("opinión de analista", r"\b(sees?|eyes?|predicts?|expects?|forecasts?)\b[^.]{0,40}?"
+                            r"\d+(\.\d+)?%\s+(upside|downside|gain|rally|jump|surge)\b"),
+    ("opinión de analista", r"\b\d+(\.\d+)?%\s+(upside|downside)\b"),
+    ("opinión de analista", r"\bwhy (one |this |an? )?(wall street )?analysts?\b"),
+    ("opinión de analista", r"\b(reiterates?|maintains?|keeps?|sets?|raises?|lifts?|cuts?|lowers?)\b"
+                            r"[^.]{0,40}\bprice target\b"),
     ("citas", r"\bsteve jobs\b|\bonce said\b|\bquotes? (from|by)\b"),
     ("famosos y carteras", r"\bbillionaire\b|\bsmart money\b|\bcathie wood\b|\bsoros\b|\bbuffett\b"),
 ]
 _GENERIC = [(n, re.compile(p, re.IGNORECASE)) for n, p in GENERIC_PATTERNS]
+# Un cambio de recomendación sí es noticia aunque el titular hable también de precio objetivo.
+_RATING_CHANGE = re.compile(r"\b(upgrade[sd]?|downgrade[sd]?|initiates?|starts? coverage)\b",
+                            re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -76,6 +87,8 @@ def generic_reason(title: str) -> str | None:
     t = _norm(title)
     for name, rx in _GENERIC:
         if rx.search(t):
+            if name == "opinión de analista" and _RATING_CHANGE.search(t):
+                continue
             return name
     return None
 
