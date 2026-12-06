@@ -12,6 +12,7 @@ alerts:
 ingest:
   forms: ["8-K", "8-K/A", "6-K"]   # solo estas presentaciones son noticias; Form 4, 144, DEFA14A... son ruido
   count: 40                          # entradas a leer por empresa y ciclo
+  max_age_days: 7                    # descartar presentaciones de más de 7 días (el feed trae años)
   poll_seconds: 120
   seed_silently: true                # primera ejecución: guardar sin avisar
 finnhub:
