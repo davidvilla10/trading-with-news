@@ -44,8 +44,10 @@ def test_compare_precision_recall_direction():
     assert (m["precision"], m["cobertura"], m["direccion"]) == (0.5, 0.5, 0.0)
     assert m["perdidos"] == [("NVDA", "Nvidia CEO testifies")]
     assert m["sobrantes"] == [("NVDA", "Nvidia wins Pentagon contract")]
-    lines = report([ref, hk], {"opus": 0.46, "haiku": 0.01})
-    assert "| haiku | 3 | 2 | 50% | 50% | 0% | 0.010 $ |" in lines
+    lines = report([ref, hk], {"opus": 0.45, "haiku": 0.03}, per_day=100)
+    fila = next(l for l in lines if l.startswith("| haiku |"))
+    # 0,03 $ / 3 titulares = 10 $/1000; 100 al día = 1 $/día, 30 $/mes
+    assert fila == "| haiku | 3 | 2 | 50% | 50% | 0% | 0.030 $ | 10.00 $/1000 | 1.00 $ | 30.0 $ |"
     assert any("pierde" in l and "CEO testifies" in l for l in lines)
 
 
@@ -64,3 +66,8 @@ def test_fixture_roundtrip(tmp_path):
     path = tmp_path / "fx.json"
     path.write_text(json.dumps({"NVDA": [to_raw(it) for it in items]}), encoding="utf-8")
     assert load_fixture(str(path))["NVDA"] == items
+
+
+def test_sonnet_configs_exist():
+    assert CONFIGS["sonnet"].model == "claude-sonnet-5-5" and CONFIGS["sonnet"].first_pass_model is None
+    assert CONFIGS["haiku_sonnet"].first_pass_model == "claude-haiku-5-5"

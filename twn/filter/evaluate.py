@@ -21,10 +21,14 @@ class Config:
     escalate_below: float = ESCALATE_BELOW
 
 
+SONNET = "claude-sonnet-5-5"
+
 CONFIGS = {
     "opus": Config("opus", DEFAULT_MODEL),
     "haiku_opus": Config("haiku_opus", DEFAULT_MODEL, FIRST_PASS_MODEL),
     "haiku_opus_07": Config("haiku_opus_07", DEFAULT_MODEL, FIRST_PASS_MODEL, escalate_below=0.7),
+    "sonnet": Config("sonnet", SONNET),
+    "haiku_sonnet": Config("haiku_sonnet", SONNET, FIRST_PASS_MODEL),
     "haiku": Config("haiku", FIRST_PASS_MODEL),
     "haiku_titulos": Config("haiku_titulos", FIRST_PASS_MODEL, summary_chars=0),
 }
@@ -87,17 +91,26 @@ def compare(ref: Run, other: Run) -> dict:
     }
 
 
-def report(runs: list[Run], costs: dict[str, float | None]) -> list[str]:
+def report(runs: list[Run], costs: dict[str, float | None], per_day: int | None = None) -> list[str]:
+    """Tabla comparativa. per_day: titulares nuevos al día que pasan el prefiltro (estimación
+    del coste diario del ciclo automático, que con la caché solo paga lo nuevo)."""
     ref = runs[0]
     lines = [f"Referencia: {ref.config.name} ({len(ref.relevant)} titulares relevantes)", "",
-             "| config | clasificados | relevantes | precisión | cobertura | dirección | coste/ejecución |",
-             "|---|---|---|---|---|---|---|"]
+             "| config | clasificados | relevantes | precisión | cobertura | dirección | "
+             "coste/ejecución | coste/titular | coste/día | coste/mes |",
+             "|---|---|---|---|---|---|---|---|---|---|"]
     for run in runs:
         m = compare(ref, run)
         c = costs.get(run.config.name)
         coste = f"{c:.3f} $" if c is not None else "?"
+        unit = c / run.classified if c is not None and run.classified else None
+        dia = unit * (per_day or run.classified) if unit is not None else None
         lines.append(f"| {run.config.name} | {run.classified} | {m['relevantes']} | "
-                     f"{m['precision']:.0%} | {m['cobertura']:.0%} | {m['direccion']:.0%} | {coste} |")
+                     f"{m['precision']:.0%} | {m['cobertura']:.0%} | {m['direccion']:.0%} | {coste} | "
+                     + (f"{unit * 1000:.2f} $/1000 | {dia:.2f} $ | {dia * 30:.1f} $ |" if unit is not None
+                        else "? | ? | ? |"))
+    lines += ["", f"coste/día: con {per_day or 'tantos'} titulares nuevos al día tras el prefiltro "
+                  "(por defecto, los de este conjunto); la caché evita pagar los repetidos."]
     for run in runs[1:]:
         m = compare(ref, run)
         if m["perdidos"] or m["sobrantes"]:
