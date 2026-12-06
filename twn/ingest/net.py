@@ -74,3 +74,26 @@ def with_retries(fn: Callable[[], T], *, attempts: int = 3, base_delay_s: float 
                   f"en {espera:.0f} s")
             sleep(espera)
     raise AssertionError("inalcanzable")
+
+
+class SourceBreaker:
+    """Corta una fuente para el resto del ciclo si falla `max_consecutive` veces seguidas.
+
+    Si Finnhub no responde para ninguna empresa, reintentar las 15 cuesta ~11 min por ciclo
+    sin ganar nada. Con el corte, el ciclo sigue con las demás fuentes y se vuelve a
+    intentar en el siguiente. Un acierto pone el contador a cero.
+    """
+
+    def __init__(self, max_consecutive: int = 3):
+        self.max_consecutive = max_consecutive
+        self.fallos = 0
+
+    def ok(self) -> None:
+        self.fallos = 0
+
+    def fail(self) -> None:
+        self.fallos += 1
+
+    @property
+    def open(self) -> bool:
+        return self.max_consecutive > 0 and self.fallos >= self.max_consecutive
