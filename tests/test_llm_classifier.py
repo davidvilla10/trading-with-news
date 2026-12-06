@@ -183,3 +183,10 @@ def test_prompt_cache_on_system_and_cache_pricing():
     # 200 normales + 1000 escritos a 1,25x + 1000 leídos a 0,1x, a 4 $/M
     assert abs(u.cost_usd() - (200 + 1250 + 100) * 4 / 1e6) < 1e-12
     assert "de caché" in u.summary()
+
+
+def test_configured_llm_model_has_known_price():
+    from twn.config import load_settings
+    from twn.filter.llm import FALLBACK_MODELS, PRICES_USD_PER_MTOK
+    model = load_settings()["llm"]["model"]
+    assert model in PRICES_USD_PER_MTOK and model in FALLBACK_MODELS
