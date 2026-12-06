@@ -50,15 +50,16 @@ finnhub:
     - breach
     - layoffs
 llm:                              # clasificador de titulares (Fase 2). Solo clasifica texto.
-  model: claude-sonnet-5-5        # modelo final. Evaluación 2026-12-06 (162 titulares, ref. Opus):
-                                  # precisión 88%, cobertura 93%, ~4,9 $/mes frente a ~9,4 $ de Opus.
-                                  # Para volver a Opus: claude-opus-5-5
+  model: claude-haiku-5-5         # modo barato. Evaluación 2026-12-06 (162 titulares, ref. Opus):
+                                  # Haiku 75% precisión / 77% cobertura, ~0,3 $/mes; Sonnet 88%/93%, ~4,9 $/mes.
+                                  # Gratis en local: "ollama:<modelo>" (p. ej. ollama:qwen3:8b), medir antes con run_eval.py
   first_pass_model: ""            # vacío = todo con el modelo final. Con Haiku delante (claude-haiku-5-5)
                                   # el 2026-12-06 costaba lo mismo que Opus solo y perdía el 12%: ver run_eval.py
   escalate_below: 0.9             # lo que Haiku descarta con menos confianza que esto lo revisa Opus
   effort: low                     # low basta para clasificar; sube a medium si falla mucho
   min_confidence: 0.6             # por debajo, la noticia no cuenta como relevante
   cache_path: data/llm_cache.db   # titulares ya clasificados (no se vuelven a pagar)
+  ollama_host: http://localhost:11434  # solo para modelos "ollama:..."
 schedule:
   timezone: Europe/Madrid
   digest_times: ["15:00", "22:00"]
