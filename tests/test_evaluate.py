@@ -47,7 +47,7 @@ def test_compare_precision_recall_direction():
     lines = report([ref, hk], {"opus": 0.45, "haiku": 0.03}, per_day=100)
     fila = next(l for l in lines if l.startswith("| haiku |"))
     # 0,03 $ / 3 titulares = 10 $/1000; 100 al día = 1 $/día, 30 $/mes
-    assert fila == "| haiku | 3 | 2 | 50% | 50% | 0% | 0.030 $ | 10.00 $/1000 | 1.00 $ | 30.0 $ |"
+    assert fila == "| haiku | 3 | 2 | 50% | 50% | 0% | 0.030 $ | 10.00 $/1000 | 1.00 $ | 30.0 $ | ? |"
     assert any("pierde" in l and "CEO testifies" in l for l in lines)
 
 
@@ -71,3 +71,14 @@ def test_fixture_roundtrip(tmp_path):
 def test_sonnet_configs_exist():
     assert CONFIGS["sonnet"].model == "claude-sonnet-5-5" and CONFIGS["sonnet"].first_pass_model is None
     assert CONFIGS["haiku_sonnet"].first_pass_model == "claude-haiku-5-5"
+
+
+def test_ollama_config_on_the_fly_and_seconds_column():
+    from twn.filter.evaluate import Run, get_config
+    c = get_config("ollama:qwen3:8b")
+    assert c.model == "ollama:qwen3:8b" and c.first_pass_model is None
+    assert get_config("haiku_medium").effort == "medium"
+    run = Run(c, classified=10)
+    lines = report([run], {"ollama:qwen3:8b": 0.0}, seconds={"ollama:qwen3:8b": 25.0})
+    fila = next(l for l in lines if l.startswith("| ollama:qwen3:8b |"))
+    assert fila.endswith("| 0.000 $ | 0.00 $/1000 | 0.00 $ | 0.0 $ | 2.5 |")

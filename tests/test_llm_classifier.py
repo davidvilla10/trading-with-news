@@ -187,9 +187,9 @@ def test_prompt_cache_on_system_and_cache_pricing():
 
 def test_configured_llm_model_has_known_price():
     from twn.config import load_settings
-    from twn.filter.llm import FALLBACK_MODELS, PRICES_USD_PER_MTOK
+    from twn.filter.llm import PRICES_USD_PER_MTOK
     model = load_settings()["llm"]["model"]
-    assert model in PRICES_USD_PER_MTOK and model in FALLBACK_MODELS
+    assert model in PRICES_USD_PER_MTOK or model.startswith("ollama:")
 
 
 def test_analyst_type_capped_in_code_and_in_prompt():

@@ -6,6 +6,7 @@ configuración lo marca como relevante (confianza >= umbral) igual que la refere
 """
 from __future__ import annotations
 import json
+import time
 from dataclasses import dataclass, field
 
 from twn.filter.llm import DEFAULT_MODEL, ESCALATE_BELOW, FIRST_PASS_MODEL, LLMError, Usage
@@ -19,6 +20,7 @@ class Config:
     first_pass_model: str | None = None
     summary_chars: int = 500
     escalate_below: float = ESCALATE_BELOW
+    effort: str | None = None          # None = el de settings.yaml
 
 
 SONNET = "claude-sonnet-5-5"
@@ -30,8 +32,18 @@ CONFIGS = {
     "sonnet": Config("sonnet", SONNET),
     "haiku_sonnet": Config("haiku_sonnet", SONNET, FIRST_PASS_MODEL),
     "haiku": Config("haiku", FIRST_PASS_MODEL),
+    "haiku_medium": Config("haiku_medium", FIRST_PASS_MODEL, effort="medium"),
     "haiku_titulos": Config("haiku_titulos", FIRST_PASS_MODEL, summary_chars=0),
 }
+
+
+def get_config(name: str) -> Config:
+    """Configuración por nombre. "ollama:modelo" crea una al vuelo (gratis, local)."""
+    if name in CONFIGS:
+        return CONFIGS[name]
+    if name.startswith("ollama:"):
+        return Config(name, name)
+    raise KeyError(name)
 
 
 @dataclass
@@ -41,6 +53,7 @@ class Run:
     classified: int = 0
     errors: list = field(default_factory=list)
     usage: Usage = field(default_factory=Usage)
+    seconds: float = 0.0     # tiempo real de las llamadas (0 si todo salió de la caché)
 
 
 def load_fixture(path: str) -> dict[str, list[dict]]:
@@ -54,6 +67,7 @@ def load_fixture(path: str) -> dict[str, list[dict]]:
 def run_config(cfg: Config, news: dict[str, list[dict]], tickers: list[str], *, client,
                effort: str, min_confidence: float, cache=None) -> Run:
     run = Run(cfg)
+    t0 = time.monotonic()
     for ticker, items in news.items():
         kept, _ = screen(items, ticker)
         batch = [{**it, "id": str(i)} for i, it in enumerate(kept)]
@@ -61,7 +75,7 @@ def run_config(cfg: Config, news: dict[str, list[dict]], tickers: list[str], *, 
             continue
         try:
             res, _, _ = classify_cached(batch, ticker, tickers, client=client, model=cfg.model,
-                                        effort=effort, first_pass_model=cfg.first_pass_model,
+                                        effort=cfg.effort or effort, first_pass_model=cfg.first_pass_model,
                                         cache=cache, usage=run.usage,
                                         summary_chars=cfg.summary_chars,
                                         escalate_below=cfg.escalate_below)
@@ -73,6 +87,7 @@ def run_config(cfg: Config, news: dict[str, list[dict]], tickers: list[str], *, 
             c = res.get(it["id"])
             if c and c.relevant and c.confidence >= min_confidence:
                 run.relevant[(ticker, it["title"])] = c.direction
+    run.seconds = time.monotonic() - t0 if run.usage.calls else 0.0
     return run
 
 
@@ -91,14 +106,16 @@ def compare(ref: Run, other: Run) -> dict:
     }
 
 
-def report(runs: list[Run], costs: dict[str, float | None], per_day: int | None = None) -> list[str]:
+def report(runs: list[Run], costs: dict[str, float | None], per_day: int | None = None,
+           seconds: dict[str, float] | None = None) -> list[str]:
     """Tabla comparativa. per_day: titulares nuevos al día que pasan el prefiltro (estimación
     del coste diario del ciclo automático, que con la caché solo paga lo nuevo)."""
     ref = runs[0]
     lines = [f"Referencia: {ref.config.name} ({len(ref.relevant)} titulares relevantes)", "",
              "| config | clasificados | relevantes | precisión | cobertura | dirección | "
-             "coste/ejecución | coste/titular | coste/día | coste/mes |",
-             "|---|---|---|---|---|---|---|---|---|---|"]
+             "coste/ejecución | coste/titular | coste/día | coste/mes | s/titular |",
+             "|---|---|---|---|---|---|---|---|---|---|---|"]
+    seconds = seconds or {}
     for run in runs:
         m = compare(ref, run)
         c = costs.get(run.config.name)
@@ -108,7 +125,9 @@ def report(runs: list[Run], costs: dict[str, float | None], per_day: int | None 
         lines.append(f"| {run.config.name} | {run.classified} | {m['relevantes']} | "
                      f"{m['precision']:.0%} | {m['cobertura']:.0%} | {m['direccion']:.0%} | {coste} | "
                      + (f"{unit * 1000:.2f} $/1000 | {dia:.2f} $ | {dia * 30:.1f} $ |" if unit is not None
-                        else "? | ? | ? |"))
+                        else "? | ? | ? |")
+                     + (f" {seconds[run.config.name] / run.classified:.1f} |"
+                        if seconds.get(run.config.name) and run.classified else " ? |"))
     lines += ["", f"coste/día: con {per_day or 'tantos'} titulares nuevos al día tras el prefiltro "
                   "(por defecto, los de este conjunto); la caché evita pagar los repetidos."]
     for run in runs[1:]:
