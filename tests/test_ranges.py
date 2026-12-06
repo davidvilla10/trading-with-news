@@ -363,6 +363,7 @@ def test_grupo_estrecho_no_encoge_el_rango():
     assert r["typical_from"] == "volatilidad" and r["typical"] == pytest.approx(0.02 * 2.35)
     txt = "\n".join(format_range(r, 20))
     assert "«5.02 cambios en directivos» daría ±2,0% (N=60)" in txt
+    assert "Sin histórico comparable" not in txt and "Reacción del propio valor" in txt
 
 
 def test_grupo_poco_fiable_no_se_usa():
