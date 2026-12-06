@@ -2,7 +2,8 @@
 
 Uso:  python run_ingest.py --dry-run --save-fixture data/eval/hoy.json   (guarda los titulares)
       python run_eval.py data/eval/hoy.json                               (todas las configuraciones)
-      python run_eval.py data/eval/hoy.json --configs opus,haiku          (solo algunas)
+      python run_eval.py data/eval/hoy.json --configs opus,sonnet,haiku   (solo algunas)
+      python run_eval.py data/eval/hoy.json --per-day 200                 (coste diario estimado)
 
 Gasta API la primera vez que ve cada titular con cada configuración (unos 0,5 $ la de Opus).
 Repetirlo es gratis: los resultados quedan en data/eval/cache.db y el coste en data/eval/costs.json.
@@ -19,6 +20,8 @@ from twn.filter.llm import DEFAULT_EFFORT, make_client
 p = argparse.ArgumentParser()
 p.add_argument("fixture")
 p.add_argument("--configs", default=",".join(CONFIGS))
+p.add_argument("--per-day", type=int, default=None,
+               help="titulares nuevos al día tras el prefiltro, para estimar el coste diario")
 args = p.parse_args()
 
 cfg, env = load_settings(), load_env()
@@ -49,7 +52,7 @@ for name in names:
     runs.append(run)
 costs_path.write_text(json.dumps(costs, indent=1), encoding="utf-8")
 
-lines = report(runs, costs.get(fx_key, {}))
+lines = report(runs, costs.get(fx_key, {}), per_day=args.per_day)
 (out / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 print("\n".join(lines))
 print(f"\nInforme: {out / 'report.md'}")

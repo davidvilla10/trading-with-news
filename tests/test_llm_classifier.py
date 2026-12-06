@@ -150,7 +150,7 @@ def test_usage_and_cost_estimate():
     client, _ = fake_client(("end_turn", json.dumps({"results": [_r("1"), _r("2")]}), 12000, 3000))
     u = Usage()
     classify(ITEMS, "NVDA", TICKERS, client=client, usage=u)
-    assert u.by_model == {"claude-opus-5-5": [1, 12000, 3000]} and u.calls == 1
+    assert u.by_model == {"claude-opus-5-5": [1, 12000, 3000, 0, 0]} and u.calls == 1
     assert u.cost_usd() == (12000 * 4 + 3000 * 20) / 1e6   # 0,108 $
     assert "coste estimado 0.108 $" in u.summary()
     u.add(SimpleNamespace(input_tokens=10000, output_tokens=2000), "claude-haiku-5-5")
@@ -166,3 +166,20 @@ def test_fallback_only_for_models_that_support_it():
     classify(ITEMS, "NVDA", TICKERS, client=client, model="claude-haiku-5-5")
     assert msgs.calls[0]["fallbacks"] == "default"
     assert "fallbacks" not in msgs.calls[1] and "betas" not in msgs.calls[1]
+
+
+def test_prompt_cache_on_system_and_cache_pricing():
+    from twn.filter.llm import Usage
+    body = json.dumps({"results": [_r("1"), _r("2")]})
+    client, msgs = fake_client(("end_turn", body))
+    classify(ITEMS, "NVDA", TICKERS, client=client)
+    sysblock = msgs.calls[0]["system"]
+    assert sysblock[0]["cache_control"] == {"type": "ephemeral"} and "clasificador" in sysblock[0]["text"]
+    u = Usage()
+    u.add(SimpleNamespace(input_tokens=100, output_tokens=0, cache_creation_input_tokens=1000,
+                          cache_read_input_tokens=0), "claude-opus-5-5")
+    u.add(SimpleNamespace(input_tokens=100, output_tokens=0, cache_creation_input_tokens=0,
+                          cache_read_input_tokens=1000), "claude-opus-5-5")
+    # 200 normales + 1000 escritos a 1,25x + 1000 leídos a 0,1x, a 4 $/M
+    assert abs(u.cost_usd() - (200 + 1250 + 100) * 4 / 1e6) < 1e-12
+    assert "de caché" in u.summary()
