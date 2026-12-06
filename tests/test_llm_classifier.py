@@ -15,9 +15,10 @@ ITEMS = [
 ]
 
 
-def _r(id_, relevant=True, ticker="NVDA", event="gobierno", direction="negative", conf=0.9, reason="x"):
+def _r(id_, relevant=True, ticker="NVDA", event="gobierno", direction="negative", conf=0.9, reason="x",
+       same=None):
     return {"id": id_, "relevant": relevant, "ticker": ticker, "event_type": event,
-            "direction": direction, "confidence": conf, "reason": reason}
+            "direction": direction, "confidence": conf, "reason": reason, "same_event_as": same or id_}
 
 
 class FakeMessages:
@@ -30,8 +31,10 @@ class FakeMessages:
         r = self.replies.pop(0)
         if isinstance(r, Exception):
             raise r
-        stop, text = r
-        return SimpleNamespace(stop_reason=stop, content=[SimpleNamespace(type="text", text=text)])
+        stop, text = r[:2]
+        usage = SimpleNamespace(input_tokens=r[2], output_tokens=r[3]) if len(r) > 2 else None
+        return SimpleNamespace(stop_reason=stop, content=[SimpleNamespace(type="text", text=text)],
+                               usage=usage)
 
 
 def fake_client(*replies):
@@ -53,7 +56,8 @@ def test_classify_ok_and_request_shape():
     assert "thinking" not in kw and "temperature" not in kw
     # el esquema no tiene campos de precio, tamaño, stop ni apalancamiento
     props = set(kw["output_config"]["format"]["schema"]["properties"]["results"]["items"]["properties"])
-    assert props == {"id", "relevant", "ticker", "event_type", "direction", "confidence", "reason"}
+    assert props == {"id", "relevant", "ticker", "event_type", "direction", "confidence", "reason",
+                     "same_event_as"}
 
 
 def test_batches():
@@ -130,7 +134,7 @@ def test_dry_report_prefilter_then_llm():
     client, msgs = fake_client(("end_turn", json.dumps({"results": [_r("0")]})))
     lines = dry_report(items, "NVDA", TICKERS, client=client, min_confidence=0.6)
     assert "Ford" not in msgs.calls[0]["messages"][0]["content"]
-    assert any("RELEVANTE NVDA" in l for l in lines) and "1 relevantes" in lines[-1]
+    assert any("RELEVANTE NVDA" in l for l in lines) and "1 eventos relevantes" in lines[-1]
     # si el LLM falla, se informa y no revienta
     client, _ = fake_client(ConnectionError("timeout"))
     lines = dry_report(items, "NVDA", TICKERS, client=client)
@@ -141,3 +145,43 @@ def test_load_env_reads_anthropic_key_from_environment(tmp_path, monkeypatch):
     from twn.config import load_env
     monkeypatch.setenv("ANTHROPIC_API_KEY", "clave-de-prueba")
     assert load_env(tmp_path / "no-existe.env")["ANTHROPIC_API_KEY"] == "clave-de-prueba"
+
+
+def test_group_events_merges_chains_and_ignores_bad_refs():
+    from twn.filter.llm import group_events
+    body = json.dumps({"results": [
+        _r("0"), _r("1", same="0"), _r("2", same="1"),      # cadena 2→1→0
+        _r("3"), _r("4", same="99"),                          # id inexistente → se queda solo
+        _r("5", ticker="AMD", same="0"),                      # otro ticker → no se mezcla
+    ]})
+    res = parse_results(body, [str(i) for i in range(6)], TICKERS)
+    assert group_events(res) == [["0", "1", "2"], ["3"], ["4"], ["5"]]
+
+
+def test_dry_report_groups_same_event_and_counts_once():
+    from twn.filter.pipeline import dry_report
+    items = [{"title": t, "summary": "", "publisher": "X", "published_at": "2026-12-06T15:00:00+00:00"}
+             for t in ["Nvidia delays 10-Q filing", "Nvidia's 10-Q is late: what to know",
+                       "Nvidia misses 10-Q deadline, cites material weakness",
+                       "Alibaba drops Nvidia chips for its own"]]
+    body = json.dumps({"results": [_r("0", conf=0.8), _r("1", conf=0.7, same="0"),
+                                   _r("2", conf=0.95, same="0"), _r("3", event="acuerdo")]})
+    client, _ = fake_client(("end_turn", body))
+    lines = dry_report(items, "NVDA", TICKERS, client=client, min_confidence=0.6)
+    cabeza = [l for l in lines if "RELEVANTE" in l]
+    assert len(cabeza) == 2
+    assert "material weakness" in cabeza[0] and "(+2 del mismo evento)" in cabeza[0]
+    assert len([l for l in lines if "≡" in l]) == 2
+    assert "2 eventos relevantes" in lines[-1]
+
+
+def test_usage_and_cost_estimate():
+    from twn.filter.llm import Usage
+    client, _ = fake_client(("end_turn", json.dumps({"results": [_r("1"), _r("2")]}), 12000, 3000))
+    u = Usage()
+    classify(ITEMS, "NVDA", TICKERS, client=client, usage=u)
+    assert (u.calls, u.input_tokens, u.output_tokens) == (1, 12000, 3000)
+    assert u.cost_usd("claude-opus-5-5") == (12000 * 4 + 3000 * 20) / 1e6   # 0,108 $
+    assert "coste estimado 0.108 $" in u.summary("claude-opus-5-5")
+    assert u.cost_usd("modelo-desconocido") is None
+    assert "sin precio" in u.summary("modelo-desconocido")

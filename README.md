@@ -13,7 +13,7 @@ Diseño completo: documento "trading-with-news: diseño v1" (Claude Docs).
     conda create -n twn python=3.12 -y && conda activate twn
     pip install -r requirements.txt
     copy .env.example .env      # rellena token, chat id, SEC_USER_AGENT y FINNHUB_API_KEY
-    pytest -q                   # debe dar 101 passed
+    pytest -q                   # debe dar 104 passed
     python send_test.py         # mensaje de prueba a Telegram
     python run_ingest.py --dry-run
     python diag_finnhub.py      # si Finnhub no responde: dónde se corta (no muestra la clave)
@@ -25,6 +25,8 @@ Diseño completo: documento "trading-with-news: diseño v1" (Claude Docs).
    compra, opinión, cripto, resúmenes semanales y artículos que no nombran a la empresa.
 2. **Clasificador** (`twn/filter/llm.py`): Claude devuelve relevancia, ticker, tipo, dirección,
    confianza y motivo, en JSON validado en código. No decide precios, tamaños ni stops.
+   Marca también los titulares que cuentan el mismo hecho: se muestran juntos como un solo evento.
+   Al final imprime los tokens usados y el coste estimado (la factura real, en la consola de Anthropic).
    Necesita `ANTHROPIC_API_KEY` en `.env` (o `ant auth login`). Modelo y esfuerzo en la sección
    `llm` de `settings.yaml`. Por ahora solo actúa en `--dry-run`; a Telegram va lo que pasa el
    prefiltro y tiene palabras clave.

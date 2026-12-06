@@ -18,6 +18,7 @@ import time
 from datetime import datetime, timezone
 
 from twn.config import load_env, load_settings
+from twn.filter.llm import DEFAULT_MODEL, Usage
 from twn.filter.pipeline import dry_report
 from twn.filter.prefilter import prefilter
 from twn.db import (connect, insert_news, is_duplicate_title, mark_notified, notified_today)
@@ -37,6 +38,7 @@ loop = "--loop" in sys.argv
 use_llm = "--llm" in sys.argv and dry                   # de momento el LLM solo en modo prueba
 cfg, env = load_settings(), load_env()
 lcfg = cfg.get("llm", {})
+usage = Usage()   # tokens del LLM en esta ejecución (para estimar el coste)
 ing = cfg["ingest"]
 fcfg = cfg.get("finnhub", {})
 ua = env.get("SEC_USER_AGENT")
@@ -60,7 +62,7 @@ def _llm_client():
 def _print_dry(ticker: str, items: list[dict], client) -> None:
     for line in dry_report(items, ticker, list(cfg["watchlist"]), client=client,
                            model=lcfg.get("model"), effort=lcfg.get("effort"),
-                           min_confidence=lcfg.get("min_confidence", 0.0)):
+                           min_confidence=lcfg.get("min_confidence", 0.0), usage=usage):
         print(line)
 
 
@@ -72,7 +74,13 @@ def run_fixture(path: str) -> int:
     client = _llm_client()
     for ticker, raw in por_ticker.items():
         _print_dry(ticker, fh.parse_news(json.dumps(raw)), client)
+    _print_usage()
     return 0
+
+
+def _print_usage() -> None:
+    if usage.calls:
+        print(usage.summary(lcfg.get("model") or DEFAULT_MODEL))
 
 
 def _delay_min(published_iso, received_iso):
@@ -187,6 +195,7 @@ def main():
             n for n, s in (("EDGAR", seed_e), ("Finnhub", seed_f)) if s))
     ne = run_edgar(seed_e)
     nf = run_finnhub(seed_f)
+    _print_usage()
     if not dry:
         print(f"{datetime.now():%H:%M:%S} · nuevas: SEC {ne}, Finnhub {nf}")
     return ne + nf
