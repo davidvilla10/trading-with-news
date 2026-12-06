@@ -14,7 +14,7 @@ Diseño completo: documento "trading-with-news: diseño v1" (Claude Docs).
     conda create -n twn python=3.12 -y && conda activate twn
     pip install -r requirements.txt
     copy .env.example .env      # rellena token, chat id, SEC_USER_AGENT y FINNHUB_API_KEY
-    pytest -q                   # debe dar 190 passed
+    pytest -q                   # debe dar 203 passed
     python send_test.py         # mensaje de prueba a Telegram
     python run_ingest.py --dry-run
     python diag_finnhub.py      # si Finnhub no responde: dónde se corta (no muestra la clave)
@@ -66,6 +66,7 @@ rentabilidad anormal frente a QQQ en gap, d0, d1 y d5, y train/test cronológico
 ## Rangos de precio y modo sombra (Fase 2)
     python run_ingest.py --dry-run --llm --shadow   # avisos de PRUEBA con rango; no se envían
     python run_shadow.py                            # qué hizo el precio después de cada aviso
+    python send_shadow_sample.py --last 3           # ensayo: manda a tu Telegram los 3 últimos de hoy, marcados PRUEBA
 - **Precio** (`twn/prices.py`): último precio, cierre anterior y volatilidad diaria desde Yahoo
   (sin clave). Con el mercado abierto, un precio de hace más de 20 min sale como desfasado.
 - **Rango** (`twn/ranges.py`), calculado en código; el LLM solo da la dirección:
