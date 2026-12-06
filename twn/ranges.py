@@ -58,13 +58,14 @@ EVENT_TYPE_NEWS_MULT = {
 }
 
 # Anchura de las zonas en fracciones de la volatilidad diaria (mediana de |rent. diaria|).
-# Zonas en fracciones de la reacción típica del evento (más ancha cuanto más mueve ese tipo
-# de noticia), con un mínimo de la volatilidad diaria del valor.
-BUY_BELOW = 0.25        # la zona de compra baja un cuarto de la reacción típica
-BUY_ABOVE = 0.125       # y sube un octavo (sin pasar del "no perseguir")
-REDUCE_BELOW = 0.125
-REDUCE_ABOVE = 0.25
-MIN_BAND_VOL = 0.5      # la media zona nunca es menor que medio día normal
+# Zonas en fracciones de la reacción típica del evento: salen del rango de la noticia, no de la
+# volatilidad diaria (que es igual para todas las noticias de un valor).
+BUY_BELOW = 0.5         # la zona de compra baja media reacción típica
+BUY_ABOVE = 0.25        # y sube un cuarto (sin pasar del "no perseguir")
+REDUCE_BELOW = 0.25
+REDUCE_ABOVE = 0.5
+MIN_BAND_VOL = 0.25     # suelo mínimo de media zona, solo para reacciones minúsculas
+STOP_BUFFER_VOL = 0.5   # el stop va medio día normal por debajo del suelo del rango típico
 STOP_NOISE_X = 1.5      # aviso si el stop está a menos de 1,5 días normales
 
 
@@ -180,35 +181,43 @@ def compute_range(snap: Snapshot, direction: str, stats: ReactionStats | None, *
     """Rango orientativo. Devuelve un dict con 'action' y los niveles (o None).
 
     action: 'zona_compra' | 'ya_descontado' | 'zona_reducir' | 'sin_accion' | 'info'.
-    Sin `stats` (no hay grupo comparable o no hay histórico), la reacción típica es la
-    volatilidad diaria del valor por el ratio típico de un día con noticia (`ratio`).
-    `stop_pct` sale de risk.suggested_stop_pct (settings.yaml); aquí no se cambia.
+    La reacción típica es la del grupo (`stats`) si es fiable y no menor que la de la
+    volatilidad del valor × ratio de día con noticia (`ratio`, tipo y confianza); si no, esta.
+    La zona y el stop salen de esa reacción típica. `stop_pct` (risk.suggested_stop_pct) es la
+    distancia máxima del stop: aquí no se cambia y el stop nunca queda más lejos.
     """
     if direction not in ("positive", "negative", "neutral"):
         raise ValueError(f"dirección desconocida: {direction}")
     p, ref, vol = snap.price, snap.ref_close, snap.vol_daily
     moved = snap.move_since_ref
-    if stats is not None:
-        typ, p90, n, reliable, origen = stats.median_abs, stats.p90_abs, stats.n, stats.reliable, "historico"
+    # Reacción esperada sin grupo: volatilidad del propio valor × día con noticia (tipo, confianza).
+    r_base = ratio.median if ratio else DEFAULT_NEWS_RATIO
+    fb_typ = vol * news_factor(r_base, event_type, confidence)
+    fb_p90 = vol * news_factor(ratio.p90, event_type, confidence) if ratio else None
+    # Con grupo, solo se usa si es fiable y no da menos que la volatilidad del valor: así una
+    # etiqueta del LLM con un grupo "estrecho" (p. ej. directivos) no encoge el rango.
+    use_group = bool(stats and stats.reliable and stats.median_abs >= fb_typ)
+    if use_group:
+        typ, p90, n, reliable, origen = stats.median_abs, stats.p90_abs, stats.n, True, "historico"
     else:
-        r_base = ratio.median if ratio else DEFAULT_NEWS_RATIO
-        r_eff = news_factor(r_base, event_type, confidence)
-        typ = vol * r_eff
-        p90 = vol * news_factor(ratio.p90, event_type, confidence) if ratio else None
+        typ, p90 = fb_typ, fb_p90
         n, reliable, origen = (ratio.n if ratio else 0), bool(ratio and ratio.reliable), "volatilidad"
-    half = max(MIN_BAND_VOL * vol, 0.0)   # mínimo de media zona
+    half = MIN_BAND_VOL * vol   # suelo de media zona
     typical_low, typical_high = ref * (1 - typ), ref * (1 + typ)
     out = {
         "direction": direction, "price": _r(p), "ref_close": _r(ref), "moved": moved,
         "vol_daily": vol, "typical": typ, "typical_from": origen, "p90": p90, "n": n,
         "reliable": reliable and not snap.stale,
-        "group": stats.group if stats else None, "timing": stats.timing if stats else None,
-        "ratio_scope": ratio.scope if (stats is None and ratio) else None,
-        "ratio_median": (ratio.median if ratio else DEFAULT_NEWS_RATIO) if stats is None else None,
-        "ratio_effective": typ / vol if (stats is None and vol) else None,
+        "group": stats.group if stats else None,
+        "timing": stats.timing if use_group else None,
+        "group_typical": stats.median_abs if stats else None,
+        "group_n": stats.n if stats else None,
+        "ratio_scope": ratio.scope if (not use_group and ratio) else None,
+        "ratio_median": (ratio.median if ratio else DEFAULT_NEWS_RATIO) if not use_group else None,
+        "ratio_effective": typ / vol if (not use_group and vol) else None,
         "event_type": event_type, "confidence": confidence,
         "stale": snap.stale, "entry_low": None, "entry_high": None, "no_chase_above": None,
-        "stop": None, "stop_in_noise": False, "reduce_low": None, "reduce_high": None,
+        "stop": None, "stop_pct": stop_pct, "stop_capped": False, "stop_in_noise": False, "reduce_low": None, "reduce_high": None,
         "typical_low": _r(typical_low), "typical_high": _r(typical_high),
     }
     if direction == "positive":
@@ -218,11 +227,15 @@ def compute_range(snap: Snapshot, direction: str, stats: ReactionStats | None, *
             out["no_chase_above"] = _r(techo)
             return out
         out["action"] = "zona_compra"
-        out["entry_low"] = _r(p * (1 - max(BUY_BELOW * typ, half)))
-        out["entry_high"] = _r(min(p * (1 + max(BUY_ABOVE * typ, half / 2)), techo))
+        entry_low = p * (1 - max(BUY_BELOW * typ, half))
+        out["entry_low"] = _r(entry_low)
+        out["entry_high"] = _r(min(p * (1 + max(BUY_ABOVE * typ, half)), techo))
         out["no_chase_above"] = _r(techo)
-        stop = p * (1 - stop_pct)
+        # Stop justo por debajo del suelo del rango típico de la noticia (y de la zona), pero
+        # nunca más lejos que risk.suggested_stop_pct: el tope de pérdida sigue en settings.
+        stop = max(min(typical_low, entry_low) * (1 - STOP_BUFFER_VOL * vol), p * (1 - stop_pct))
         out["stop"] = _r(stop)
+        out["stop_capped"] = stop <= p * (1 - stop_pct) + 1e-9
         # El stop está en el ruido si una reacción típica a la baja o un par de días normales
         # lo pueden saltar sin que la noticia haya fallado.
         out["stop_in_noise"] = stop >= typical_low or stop_pct < STOP_NOISE_X * vol
@@ -232,7 +245,7 @@ def compute_range(snap: Snapshot, direction: str, stats: ReactionStats | None, *
             out["action"] = "sin_accion"
             return out
         out["action"] = "zona_reducir"
-        out["reduce_low"] = _r(p * (1 - max(REDUCE_BELOW * typ, half / 2)))
+        out["reduce_low"] = _r(p * (1 - max(REDUCE_BELOW * typ, half)))
         out["reduce_high"] = _r(p * (1 + max(REDUCE_ABOVE * typ, half)))
         return out
     out["action"] = "info"
@@ -271,6 +284,11 @@ def format_range(rng: dict, min_n: int) -> list[str]:
         if rng.get("confidence") is not None and rng["confidence"] < 1.0:
             ajustes.append(f"confianza {rng['confidence']:.2f}".replace(".", ","))
         extra = f"; {', '.join(ajustes)}" if ajustes else ""
+        if rng.get("group"):
+            gn = rng.get("group_n") or 0
+            gfiable = "" if gn >= min_n else ", poco fiable"
+            lines.append(f"«{rng['group']}» daría ±{_pct(rng['group_typical'])} (N={gn}{gfiable}): "
+                         "se usa la reacción del propio valor, que es mayor o más fiable.")
         efectivo = rng.get("ratio_effective") or base
         lines.append(f"Sin histórico comparable para este tipo de noticia: volatilidad diaria "
                      f"±{_pct(rng['vol_daily'])} × {_x(efectivo)} (día con noticia {_x(base)}×, "
@@ -282,6 +300,8 @@ def format_range(rng: dict, min_n: int) -> list[str]:
     if a == "zona_compra":
         lines.append(f"Zona orientativa de compra: {_px(rng['entry_low'])}–{_px(rng['entry_high'])} · "
                      f"no perseguir sobre {_px(rng['no_chase_above'])} · stop sugerido {_px(rng['stop'])}")
+        if rng.get("stop_capped"):
+            lines.append(f"El stop está en el máximo de tu configuración ({_pct(rng['stop_pct'])}).")
         if rng["stop_in_noise"]:
             lines.append(f"Ojo: el stop {_px(rng['stop'])} está dentro del rango típico de esta noticia "
                          "o del movimiento de un par de días normales: una reacción corriente "

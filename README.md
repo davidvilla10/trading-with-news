@@ -13,7 +13,7 @@ Diseño completo: documento "trading-with-news: diseño v1" (Claude Docs).
     conda create -n twn python=3.12 -y && conda activate twn
     pip install -r requirements.txt
     copy .env.example .env      # rellena token, chat id, SEC_USER_AGENT y FINNHUB_API_KEY
-    pytest -q                   # debe dar 166 passed
+    pytest -q                   # debe dar 172 passed
     python send_test.py         # mensaje de prueba a Telegram
     python run_ingest.py --dry-run
     python diag_finnhub.py      # si Finnhub no responde: dónde se corta (no muestra la clave)
@@ -64,7 +64,10 @@ rentabilidad anormal frente a QQQ en gap, d0, d1 y d5, y train/test cronológico
   se usa la volatilidad diaria del valor por cuánto mueve un día con noticia a ese valor (ratio
   del backtest), ajustada por tipo (gobierno y regulación ×1,5, demandas ×1,25, "otro" ×0,75:
   supuestos que el aviso muestra) y por la confianza del clasificador (con menos confianza se
-  acerca a un día normal). La zona de compra se ensancha con la reacción típica, y si el stop cae dentro
+  acerca a un día normal). Un grupo de la SEC solo se usa si tiene N fiable y no da menos que
+  esa reacción del propio valor (así una etiqueta del LLM con un grupo estrecho no encoge el
+  rango). La zona de compra sale de la reacción típica (−50% / +25% de ella) y el stop va justo
+  por debajo del suelo del rango típico, nunca más lejos que `risk.suggested_stop_pct`. Si el stop cae dentro
   del rango típico el aviso lo dice.
   Si ya se movió más que lo típico: "ya descontado". Negativas: nunca cortos; zona para reducir
   solo si tienes posición (todavía no hay cartera en el sistema, así que de momento no sale).

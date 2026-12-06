@@ -190,8 +190,9 @@ STATS = ReactionStats("2.02 resultados", "post", 168, 0.07, 0.15, True)
 def test_positivo_zona_de_compra():
     r = compute_range(snap(), "positive", STATS, stop_pct=0.05)
     assert r["action"] == "zona_compra"
-    assert r["entry_low"] == pytest.approx(round(102 * (1 - 0.07 / 4), 2))
-    assert r["entry_high"] == pytest.approx(round(102 * (1 + 0.07 / 8), 2))
+    assert r["entry_low"] == pytest.approx(round(102 * (1 - 0.07 / 2), 2))
+    assert r["entry_high"] == pytest.approx(round(102 * (1 + 0.07 / 4), 2))
+    assert r["stop_capped"]   # el suelo del rango (93) está más lejos que el 5%: manda settings
     assert r["no_chase_above"] == pytest.approx(107.0)
     assert r["stop"] == pytest.approx(96.9)
     assert r["entry_low"] < r["entry_high"] <= r["no_chase_above"]
@@ -220,7 +221,7 @@ def test_positivo_ya_descontado():
 
 
 def test_zona_de_compra_no_supera_el_techo():
-    r = compute_range(snap(price=106.5, vol=0.05), "positive", STATS, stop_pct=0.05)
+    r = compute_range(snap(price=106.5, vol=0.02), "positive", STATS, stop_pct=0.05)
     assert r["entry_high"] == pytest.approx(107.0)
 
 
@@ -334,3 +335,38 @@ def test_formato_fallback_explica_ajustes():
                       event_type="gobierno", confidence=0.8)
     txt = "\n".join(format_range(r, 20))
     assert "por ser «gobierno», supuesto" in txt and "confianza 0,80" in txt and "N=30" in txt
+
+
+def test_zona_y_stop_salen_del_rango_de_la_noticia():
+    """Caso real: TSLA/NVDA daban la misma zona y el mismo stop para cualquier noticia."""
+    ratio = RatioStats("TSLA", 30, 2.0, 4.0, True)
+    s = snap(price=100.0, vol=0.015)
+
+    def niveles(tipo, conf):
+        r = compute_range(s, "positive", None, stop_pct=0.05, ratio=ratio,
+                          event_type=tipo, confidence=conf)
+        return r["entry_low"], r["entry_high"], r["stop"]
+
+    a, b, c = niveles("otro", 0.6), niveles("acuerdo", 0.8), niveles("gobierno", 0.9)
+    assert len({a, b, c}) == 3
+    assert a[0] > b[0] > c[0] and a[2] > b[2] >= c[2]     # más reacción → zona y stop más abajo
+    for low, _, stop in (a, b, c):
+        assert 95.0 <= stop < low                         # nunca más lejos que el 5% de settings
+
+
+def test_grupo_estrecho_no_encoge_el_rango():
+    """Caso real: el retraso del 10-Q de NVDA etiquetado como «directivos» (5.02, ±2%)."""
+    estrecho = ReactionStats("5.02 cambios en directivos", None, 60, 0.02, 0.05, True)
+    ratio = RatioStats("NVDA", 30, 2.5, 5.0, True)
+    r = compute_range(snap(price=100.0, vol=0.02), "positive", estrecho, stop_pct=0.05,
+                      ratio=ratio, event_type="directivos", confidence=0.9)
+    assert r["typical_from"] == "volatilidad" and r["typical"] == pytest.approx(0.02 * 2.35)
+    txt = "\n".join(format_range(r, 20))
+    assert "«5.02 cambios en directivos» daría ±2,0% (N=60)" in txt
+
+
+def test_grupo_poco_fiable_no_se_usa():
+    pocos = ReactionStats("1.01 acuerdo material", None, 5, 0.20, 0.30, False)
+    r = compute_range(snap(price=100.0), "positive", pocos, stop_pct=0.05,
+                      ratio=RatioStats("NVDA", 30, 2.0, 4.0, True))
+    assert r["typical_from"] == "volatilidad"
