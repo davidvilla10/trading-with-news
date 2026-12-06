@@ -12,7 +12,7 @@ apalancamiento: el esquema de salida no tiene campos para eso y el riesgo sigue 
 """
 from __future__ import annotations
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 DEFAULT_MODEL = "claude-opus-5-5"
 DEFAULT_EFFORT = "low"          # clasificar titulares no necesita razonamiento profundo
@@ -28,6 +28,12 @@ PRICES_USD_PER_MTOK = {
 }
 # Fallback en el servidor si el modelo rechaza la petición (beta de la API de Anthropic).
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
+# Modelos que admiten ese fallback; Haiku no lo tiene (un rechazo ahí es un LLMError normal).
+FALLBACK_MODELS = {"claude-opus-5-5", "claude-sonnet-5-5", "claude-opus-5", "claude-fable-5-2",
+                   "claude-fable-5-1"}
+FIRST_PASS_MODEL = "claude-haiku-5-5"   # primera pasada barata
+# Lo que la primera pasada da por irrelevante con esta confianza o más no se reenvía al modelo final.
+ESCALATE_BELOW = 0.7
 
 SYSTEM = """Eres un clasificador de titulares financieros para un inversor minorista.
 Para cada titular decides si es una noticia que puede mover de verdad la cotización de la empresa
@@ -50,28 +56,35 @@ Devuelve exactamente un resultado por cada id recibido."""
 
 @dataclass
 class Usage:
-    """Tokens acumulados en una ejecución, para estimar el coste."""
-    calls: int = 0
-    input_tokens: int = 0
-    output_tokens: int = 0
+    """Tokens acumulados en una ejecución, por modelo, para estimar el coste."""
+    by_model: dict = field(default_factory=dict)   # modelo -> [llamadas, entrada, salida]
 
-    def add(self, usage) -> None:
-        self.calls += 1
-        self.input_tokens += int(getattr(usage, "input_tokens", 0) or 0)
-        self.output_tokens += int(getattr(usage, "output_tokens", 0) or 0)
+    def add(self, usage, model: str) -> None:
+        row = self.by_model.setdefault(model, [0, 0, 0])
+        row[0] += 1
+        row[1] += int(getattr(usage, "input_tokens", 0) or 0)
+        row[2] += int(getattr(usage, "output_tokens", 0) or 0)
 
-    def cost_usd(self, model: str) -> float | None:
-        p = PRICES_USD_PER_MTOK.get(model)
-        if p is None:
-            return None
-        return (self.input_tokens * p[0] + self.output_tokens * p[1]) / 1_000_000
+    @property
+    def calls(self) -> int:
+        return sum(r[0] for r in self.by_model.values())
 
-    def summary(self, model: str) -> str:
-        base = (f"LLM: {self.calls} llamadas · {self.input_tokens:,} tokens de entrada · "
-                f"{self.output_tokens:,} de salida").replace(",", ".")
-        c = self.cost_usd(model)
-        return base + (f" · coste estimado {c:.3f} $" if c is not None
-                       else f" · sin precio conocido para {model}")
+    def cost_usd(self) -> float | None:
+        """Coste estimado total; None si algún modelo no tiene precio conocido."""
+        total = 0.0
+        for model, (_, tin, tout) in self.by_model.items():
+            p = PRICES_USD_PER_MTOK.get(model)
+            if p is None:
+                return None
+            total += (tin * p[0] + tout * p[1]) / 1_000_000
+        return total
+
+    def summary(self) -> str:
+        partes = [f"{m}: {c} llamadas, {tin:,} tokens de entrada, {tout:,} de salida".replace(",", ".")
+                  for m, (c, tin, tout) in self.by_model.items()]
+        c = self.cost_usd()
+        coste = f"coste estimado {c:.3f} $" if c is not None else "sin precio conocido para algún modelo"
+        return "LLM: " + " · ".join(partes + [coste])
 
 
 class LLMError(Exception):
@@ -173,20 +186,20 @@ def _classify_batch(items, ticker, tickers, *, client, model, effort, usage=None
 def call_json(client, *, model: str, effort: str, system: str, prompt: str, schema: dict,
               usage: Usage | None = None, max_tokens: int = 8000) -> str:
     """Una llamada con salida JSON Schema. Devuelve el texto JSON o lanza LLMError."""
+    extra = {"betas": [FALLBACK_BETA], "fallbacks": "default"} if model in FALLBACK_MODELS else {}
     try:
         resp = client.beta.messages.create(
             model=model,
             max_tokens=max_tokens,
-            betas=[FALLBACK_BETA],
-            fallbacks="default",
             system=system,
             messages=[{"role": "user", "content": prompt}],
             output_config={"effort": effort, "format": {"type": "json_schema", "schema": schema}},
+            **extra,
         )
     except Exception as e:  # errores de red o de la API: mensaje corto, sin cabeceras
         raise LLMError(f"{type(e).__name__}: {str(e)[:200]}") from None
     if usage is not None and getattr(resp, "usage", None) is not None:
-        usage.add(resp.usage)
+        usage.add(resp.usage, model)
     if resp.stop_reason == "refusal":
         raise LLMError("el modelo rechazó la petición")
     if resp.stop_reason == "max_tokens":

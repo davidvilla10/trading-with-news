@@ -13,7 +13,7 @@ Diseño completo: documento "trading-with-news: diseño v1" (Claude Docs).
     conda create -n twn python=3.12 -y && conda activate twn
     pip install -r requirements.txt
     copy .env.example .env      # rellena token, chat id, SEC_USER_AGENT y FINNHUB_API_KEY
-    pytest -q                   # debe dar 105 passed
+    pytest -q                   # debe dar 111 passed
     python send_test.py         # mensaje de prueba a Telegram
     python run_ingest.py --dry-run
     python diag_finnhub.py      # si Finnhub no responde: dónde se corta (no muestra la clave)
@@ -28,6 +28,9 @@ Diseño completo: documento "trading-with-news: diseño v1" (Claude Docs).
    Después, en un paso aparte (`twn/filter/events.py`), agrupa los titulares relevantes de cada
    empresa que cuentan el mismo hecho: se muestran juntos como un solo evento.
    Al final imprime los tokens usados y el coste estimado (la factura real, en la consola de Anthropic).
+3. **Ahorro:** una primera pasada con Haiku (`llm.first_pass_model`) clasifica todo lo nuevo y
+   solo lo que puede importar pasa al modelo final. Lo ya clasificado se guarda en
+   `data/llm_cache.db` (fuera de Git) y no se vuelve a pagar; `--no-cache` lo ignora.
    Necesita `ANTHROPIC_API_KEY` en `.env` (o `ant auth login`). Modelo y esfuerzo en la sección
    `llm` de `settings.yaml`. Por ahora solo actúa en `--dry-run`; a Telegram va lo que pasa el
    prefiltro y tiene palabras clave.
