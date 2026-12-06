@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 
 from twn.config import ROOT, load_env, load_settings
 from twn.filter.cache import LLMCache
-from twn.filter.llm import Usage
+from twn.filter.llm import ESCALATE_BELOW, Usage
 from twn.filter.pipeline import dry_report
 from twn.filter.prefilter import prefilter
 from twn.db import (connect, insert_news, is_duplicate_title, mark_notified, notified_today)
@@ -73,7 +73,8 @@ def _print_dry(ticker: str, items: list[dict], client) -> None:
     for line in dry_report(items, ticker, list(cfg["watchlist"]), client=client,
                            model=lcfg.get("model"), effort=lcfg.get("effort"),
                            min_confidence=lcfg.get("min_confidence", 0.0), usage=usage,
-                           first_pass_model=lcfg.get("first_pass_model") or None, cache=llm_cache):
+                           first_pass_model=lcfg.get("first_pass_model") or None, cache=llm_cache,
+                           escalate_below=lcfg.get("escalate_below", ESCALATE_BELOW)):
         print(line)
 
 

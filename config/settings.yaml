@@ -52,6 +52,7 @@ finnhub:
 llm:                              # clasificador de titulares (Fase 2). Solo clasifica texto.
   model: claude-opus-5-5          # modelo final
   first_pass_model: claude-haiku-5-5   # primera pasada barata; vacío = todo con el modelo final
+  escalate_below: 0.9             # lo que Haiku descarta con menos confianza que esto lo revisa Opus
   effort: low                     # low basta para clasificar; sube a medium si falla mucho
   min_confidence: 0.6             # por debajo, la noticia no cuenta como relevante
   cache_path: data/llm_cache.db   # titulares ya clasificados (no se vuelven a pagar)

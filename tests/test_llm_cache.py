@@ -77,3 +77,31 @@ def test_first_pass_failure_falls_back_to_final_model():
     client, msgs = fake_client(ConnectionError("dns"), ("end_turn", json.dumps({"results": [_r("0")]})))
     res, origen, _ = classify_cached(batch, "NVDA", TICKERS, client=client, first_pass_model=HAIKU)
     assert res["0"].relevant and origen[OPUS] == 1 and origen["primera pasada falló"] == 1
+
+
+def test_escalate_below_is_configurable_and_changes_cache_key(monkeypatch):
+    import twn.filter.pipeline as pl
+    batch = _batch("Tesla Europe registrations fall 20%")
+    primera = json.dumps({"results": [_r("0", relevant=False, event="otro", direction="neutral",
+                                          conf=0.8)]})
+    final = json.dumps({"results": [_r("0", ticker="TSLA", conf=0.75)]})
+    # con el umbral por defecto (0,9) un descarte con 0,8 de Haiku sube a Opus
+    client, msgs = fake_client(("end_turn", primera), ("end_turn", final))
+    res, _, k1 = classify_cached(batch, "TSLA", TICKERS, client=client, first_pass_model=HAIKU)
+    assert len(msgs.calls) == 2 and res["0"].relevant
+    # con 0,7 se queda en Haiku
+    client, msgs = fake_client(("end_turn", primera))
+    res, _, k2 = classify_cached(batch, "TSLA", TICKERS, client=client, first_pass_model=HAIKU,
+                                 escalate_below=0.7)
+    assert len(msgs.calls) == 1 and not res["0"].relevant and k1 != k2
+    # cambiar la versión del prompt invalida la caché
+    monkeypatch.setattr(pl, "PROMPT_VERSION", 999)
+    client, msgs = fake_client(("end_turn", primera))
+    _, _, k3 = classify_cached(batch, "TSLA", TICKERS, client=client, first_pass_model=HAIKU,
+                               escalate_below=0.7)
+    assert k3 != k2
+
+
+def test_prompt_has_fixed_confidence_scale():
+    from twn.filter.llm import SYSTEM
+    assert "escala fija" in SYSTEM and "sin compararlo con los demás" in SYSTEM
