@@ -1,9 +1,12 @@
 """Une prefiltro y clasificador para el ciclo de ingesta (por ahora solo en modo prueba)."""
 from __future__ import annotations
 from collections import Counter
+from dataclasses import replace
 
+from twn.filter.cache import LLMCache, groups_key, item_key
 from twn.filter.events import group_relevant
-from twn.filter.llm import LLMError, Usage, classify, format_line
+from twn.filter.llm import (DEFAULT_EFFORT, DEFAULT_MODEL, ESCALATE_BELOW, Classification, LLMError,
+                            Usage, classify, format_line)
 from twn.filter.prefilter import prefilter
 
 
@@ -19,9 +22,80 @@ def screen(items: list[dict], ticker: str) -> tuple[list[dict], Counter]:
     return kept, dropped
 
 
+def classify_cached(batch: list[dict], ticker: str, tickers: list[str], *, client,
+                    model: str = DEFAULT_MODEL, effort: str = DEFAULT_EFFORT,
+                    first_pass_model: str | None = None, cache: LLMCache | None = None,
+                    usage: Usage | None = None) -> tuple[dict[str, Classification], Counter, dict]:
+    """Clasifica solo lo que no está en caché.
+
+    Con first_pass_model (p. ej. Haiku), una primera pasada barata clasifica todo lo nuevo y
+    solo se reenvía al modelo final lo que puede importar: lo que marca como relevante y lo
+    que descarta con poca confianza (< ESCALATE_BELOW). Lo que descarta con seguridad se queda
+    con su veredicto. Si la primera pasada falla, todo va al modelo final. Devuelve ({id: Classification}, recuento por origen, {id: clave}).
+    LLMError se propaga si falla la llamada principal.
+    """
+    chain = f"{first_pass_model}>{model}" if first_pass_model else model
+    keys = {it["id"]: item_key(ticker, it["title"], it.get("summary", ""), chain) for it in batch}
+    res: dict[str, Classification] = {}
+    origen = Counter()
+    nuevos = []
+    for it in batch:
+        c = cache.get_class(keys[it["id"]]) if cache else None
+        if c is not None:
+            res[it["id"]] = replace(c, id=it["id"])
+            origen["caché"] += 1
+        else:
+            nuevos.append(it)
+    if not nuevos:
+        return res, origen, keys
+    primera = None
+    if first_pass_model:
+        try:
+            primera = classify(nuevos, ticker, tickers, client=client, model=first_pass_model,
+                               effort=effort, usage=usage)
+        except LLMError:
+            origen["primera pasada falló"] += 1   # se clasifica todo con el modelo final
+    if primera is not None:
+        subir = [it for it in nuevos if it["id"] not in primera
+                 or primera[it["id"]].relevant or primera[it["id"]].confidence < ESCALATE_BELOW]
+        ids_subir = {it["id"] for it in subir}
+        for it in nuevos:
+            if it["id"] not in ids_subir:
+                res[it["id"]] = primera[it["id"]]
+                origen[first_pass_model] += 1
+    else:
+        subir = nuevos
+    if subir:
+        final = classify(subir, ticker, tickers, client=client, model=model, effort=effort,
+                         usage=usage)
+        res.update(final)
+        origen[model] += len(final)
+    if cache:
+        for it in nuevos:
+            if it["id"] in res:
+                cache.put_class(keys[it["id"]], res[it["id"]])
+    return res, origen, keys
+
+
+def grouped_cached(rel: list[dict], ticker: str, keys: dict[str, str], *, client, model: str,
+                   effort: str, cache: LLMCache | None = None, usage: Usage | None = None):
+    """Agrupa los relevantes; si el mismo conjunto ya se agrupó, reutiliza el resultado."""
+    gk = groups_key(ticker, [keys[r["id"]] for r in rel], model)
+    if cache:
+        hit = cache.get_groups(gk)
+        if hit is not None:
+            by_key = {keys[r["id"]]: r["id"] for r in rel}
+            return [(lab, [by_key[k] for k in ks if k in by_key]) for lab, ks in hit], None
+    grupos, err = group_relevant(rel, ticker, client=client, model=model, effort=effort, usage=usage)
+    if cache and err is None:
+        cache.put_groups(gk, [(lab, [keys[i] for i in g]) for lab, g in grupos])
+    return grupos, err
+
+
 def dry_report(items: list[dict], ticker: str, tickers: list[str], *, client=None,
                model: str | None = None, effort: str | None = None,
-               min_confidence: float = 0.0, usage: Usage | None = None) -> list[str]:
+               min_confidence: float = 0.0, usage: Usage | None = None,
+               first_pass_model: str | None = None, cache: LLMCache | None = None) -> list[str]:
     """Líneas para imprimir en --dry-run. Con client, clasifica lo que pasa el prefiltro.
 
     Los titulares relevantes del mismo hecho se agrupan en un paso aparte y se muestran juntos:
@@ -38,15 +112,18 @@ def dry_report(items: list[dict], ticker: str, tickers: list[str], *, client=Non
     if client is None or not kept:
         return lines
     batch = [{**it, "id": str(i)} for i, it in enumerate(kept)]
-    kw = {k: v for k, v in (("model", model), ("effort", effort)) if v}
+    model, effort = model or DEFAULT_MODEL, effort or DEFAULT_EFFORT
     try:
-        res = classify(batch, ticker, tickers, client=client, usage=usage, **kw)
+        res, origen, keys = classify_cached(batch, ticker, tickers, client=client, model=model,
+                                            effort=effort, first_pass_model=first_pass_model,
+                                            cache=cache, usage=usage)
     except LLMError as e:
         lines.append(f"[{ticker}] LLM: error, se sigue sin clasificar ({e})")
         return lines
     titles = {it["id"]: it["title"] for it in batch}
     rel = [{"id": i, "title": titles[i], "reason": c.reason} for i, c in res.items() if c.relevant]
-    grupos, err = group_relevant(rel, ticker, client=client, usage=usage, **kw)
+    grupos, err = grouped_cached(rel, ticker, keys, client=client, model=model, effort=effort,
+                                 cache=cache, usage=usage)
     if err:
         lines.append(f"[{ticker}] agrupación: error, cada titular va solo ({err})")
     relevantes = 0
@@ -62,6 +139,7 @@ def dry_report(items: list[dict], ticker: str, tickers: list[str], *, client=Non
     for it in batch:
         if it["id"] not in res:
             lines.append(f"    ? sin clasificar · {it['title'][:70]}")
+    de_donde = ", ".join(f"{n} {o}" for o, n in origen.most_common())
     lines.append(f"[{ticker}] LLM: {relevantes} eventos relevantes (confianza >= {min_confidence:.2f}) "
-                 f"en {len(res)} titulares clasificados")
+                 f"en {len(res)} titulares clasificados ({de_donde})")
     return lines

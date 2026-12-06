@@ -150,8 +150,19 @@ def test_usage_and_cost_estimate():
     client, _ = fake_client(("end_turn", json.dumps({"results": [_r("1"), _r("2")]}), 12000, 3000))
     u = Usage()
     classify(ITEMS, "NVDA", TICKERS, client=client, usage=u)
-    assert (u.calls, u.input_tokens, u.output_tokens) == (1, 12000, 3000)
-    assert u.cost_usd("claude-opus-5-5") == (12000 * 4 + 3000 * 20) / 1e6   # 0,108 $
-    assert "coste estimado 0.108 $" in u.summary("claude-opus-5-5")
-    assert u.cost_usd("modelo-desconocido") is None
-    assert "sin precio" in u.summary("modelo-desconocido")
+    assert u.by_model == {"claude-opus-5-5": [1, 12000, 3000]} and u.calls == 1
+    assert u.cost_usd() == (12000 * 4 + 3000 * 20) / 1e6   # 0,108 $
+    assert "coste estimado 0.108 $" in u.summary()
+    u.add(SimpleNamespace(input_tokens=10000, output_tokens=2000), "claude-haiku-5-5")
+    assert abs(u.cost_usd() - (0.108 + (10000 * 0.1 + 2000 * 0.5) / 1e6)) < 1e-12
+    u.add(SimpleNamespace(input_tokens=1, output_tokens=1), "modelo-desconocido")
+    assert u.cost_usd() is None and "sin precio" in u.summary()
+
+
+def test_fallback_only_for_models_that_support_it():
+    body = json.dumps({"results": [_r("1"), _r("2")]})
+    client, msgs = fake_client(("end_turn", body), ("end_turn", body))
+    classify(ITEMS, "NVDA", TICKERS, client=client)
+    classify(ITEMS, "NVDA", TICKERS, client=client, model="claude-haiku-5-5")
+    assert msgs.calls[0]["fallbacks"] == "default"
+    assert "fallbacks" not in msgs.calls[1] and "betas" not in msgs.calls[1]

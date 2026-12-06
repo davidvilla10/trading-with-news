@@ -4,6 +4,7 @@ Uso:  python run_ingest.py               un ciclo (guarda y avisa por Telegram)
       python run_ingest.py --dry-run     solo imprime; no guarda ni envía
       python run_ingest.py --loop        repite cada ingest.poll_seconds (Ctrl+C para parar)
       python run_ingest.py --dry-run --llm             además clasifica con el LLM (gasta API)
+      python run_ingest.py --dry-run --llm --no-cache  vuelve a clasificar aunque ya estén en caché
       python run_ingest.py --dry-run --fixture F.json  usa noticias de Finnhub guardadas (sin red)
 
 - EDGAR: solo los formularios de ingest.forms (8-K, 6-K...).
@@ -17,8 +18,9 @@ import sys
 import time
 from datetime import datetime, timezone
 
-from twn.config import load_env, load_settings
-from twn.filter.llm import DEFAULT_MODEL, Usage
+from twn.config import ROOT, load_env, load_settings
+from twn.filter.cache import LLMCache
+from twn.filter.llm import Usage
 from twn.filter.pipeline import dry_report
 from twn.filter.prefilter import prefilter
 from twn.db import (connect, insert_news, is_duplicate_title, mark_notified, notified_today)
@@ -39,6 +41,10 @@ use_llm = "--llm" in sys.argv and dry                   # de momento el LLM solo
 cfg, env = load_settings(), load_env()
 lcfg = cfg.get("llm", {})
 usage = Usage()   # tokens del LLM en esta ejecución (para estimar el coste)
+# Caché de clasificaciones en un SQLite aparte (no la base de noticias): un titular ya
+# clasificado no se vuelve a pagar en la siguiente ejecución.
+llm_cache = (LLMCache(ROOT / lcfg.get("cache_path", "data/llm_cache.db"))
+             if use_llm and "--no-cache" not in sys.argv else None)
 ing = cfg["ingest"]
 fcfg = cfg.get("finnhub", {})
 ua = env.get("SEC_USER_AGENT")
@@ -62,7 +68,8 @@ def _llm_client():
 def _print_dry(ticker: str, items: list[dict], client) -> None:
     for line in dry_report(items, ticker, list(cfg["watchlist"]), client=client,
                            model=lcfg.get("model"), effort=lcfg.get("effort"),
-                           min_confidence=lcfg.get("min_confidence", 0.0), usage=usage):
+                           min_confidence=lcfg.get("min_confidence", 0.0), usage=usage,
+                           first_pass_model=lcfg.get("first_pass_model") or None, cache=llm_cache):
         print(line)
 
 
@@ -80,7 +87,7 @@ def run_fixture(path: str) -> int:
 
 def _print_usage() -> None:
     if usage.calls:
-        print(usage.summary(lcfg.get("model") or DEFAULT_MODEL))
+        print(usage.summary())
 
 
 def _delay_min(published_iso, received_iso):
