@@ -25,6 +25,6 @@ def load_env(path: str | Path | None = None) -> dict:
             k, v = line.split("=", 1)
             env[k.strip()] = v.strip()
     for k, v in os.environ.items():
-        if k.startswith(("TELEGRAM_", "SEC_", "FINNHUB_")):
+        if k.startswith(("TELEGRAM_", "SEC_", "FINNHUB_", "ANTHROPIC_")):
             env[k] = v
     return env

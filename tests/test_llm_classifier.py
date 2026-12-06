@@ -110,3 +110,34 @@ def test_format_line():
     c = parse_results(body, ["1"], TICKERS)["1"]
     line = format_line(c, "US adds export curbs")
     assert "▼ RELEVANTE NVDA gobierno conf 0.90" in line
+
+
+def test_dry_report_prefilter_then_llm():
+    from twn.filter.pipeline import dry_report
+    items = [
+        {"title": "US adds export curbs on Nvidia H20 chips", "summary": "", "publisher": "Reuters",
+         "published_at": "2026-12-06T15:00:00+00:00"},
+        {"title": "3 AI Stocks to Buy Now", "summary": "", "publisher": "Yahoo",
+         "published_at": "2026-12-06T14:00:00+00:00"},
+        {"title": "Ford's Latest Move in Europe", "summary": "", "publisher": "Yahoo",
+         "published_at": "2026-12-06T13:00:00+00:00"},
+    ]
+    # sin cliente: solo prefiltro
+    lines = dry_report(items, "NVDA", TICKERS)
+    assert len([l for l in lines if " FH " in l]) == 1
+    assert "pasan 1 de 3" in lines[-1]
+    # con cliente: al LLM solo llega el que pasa el prefiltro
+    client, msgs = fake_client(("end_turn", json.dumps({"results": [_r("0")]})))
+    lines = dry_report(items, "NVDA", TICKERS, client=client, min_confidence=0.6)
+    assert "Ford" not in msgs.calls[0]["messages"][0]["content"]
+    assert any("RELEVANTE NVDA" in l for l in lines) and "1 relevantes" in lines[-1]
+    # si el LLM falla, se informa y no revienta
+    client, _ = fake_client(ConnectionError("timeout"))
+    lines = dry_report(items, "NVDA", TICKERS, client=client)
+    assert "LLM: error" in lines[-1]
+
+
+def test_load_env_reads_anthropic_key_from_environment(tmp_path, monkeypatch):
+    from twn.config import load_env
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "clave-de-prueba")
+    assert load_env(tmp_path / "no-existe.env")["ANTHROPIC_API_KEY"] == "clave-de-prueba"

@@ -49,6 +49,10 @@ finnhub:
     - recall
     - breach
     - layoffs
+llm:                              # clasificador de titulares (Fase 2). Solo clasifica texto.
+  model: claude-opus-5-5
+  effort: low                     # low basta para clasificar; sube a medium si falla mucho
+  min_confidence: 0.6             # por debajo, la noticia no cuenta como relevante
 schedule:
   timezone: Europe/Madrid
   digest_times: ["15:00", "22:00"]
