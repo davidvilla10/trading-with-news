@@ -60,6 +60,10 @@ llm:                              # clasificador de titulares (Fase 2). Solo cla
   min_confidence: 0.6             # por debajo, la noticia no cuenta como relevante
   cache_path: data/llm_cache.db   # titulares ya clasificados (no se vuelven a pagar)
   ollama_host: http://localhost:11434  # solo para modelos "ollama:..."
+  max_usd_per_day: 0.05           # tope de gasto estimado en Claude por día (UTC); 0 = sin tope.
+                                  # Al llegar, el ciclo sigue solo con el prefiltro hasta mañana
+  pause_hours_on_billing_error: 1 # sin crédito o clave inválida: no se llama a Claude en 1 h
+  spend_path: data/llm_spend.json # gasto de hoy y pausa (fuera de Git)
 schedule:
   timezone: Europe/Madrid
   digest_times: ["15:00", "22:00"]

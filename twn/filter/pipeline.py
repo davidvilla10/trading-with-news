@@ -5,6 +5,7 @@ from dataclasses import replace
 
 from twn.filter.cache import LLMCache, groups_key, item_key
 from twn.filter.events import group_relevant
+from twn.filter.guard import LLMUnavailable
 from twn.filter.llm import (DEFAULT_EFFORT, DEFAULT_MODEL, ESCALATE_BELOW, PROMPT_VERSION, Classification, LLMError,
                             Usage, classify, format_line)
 from twn.filter.prefilter import near_duplicate, prefilter, title_tokens
@@ -131,6 +132,8 @@ def dry_report(items: list[dict], ticker: str, tickers: list[str], *, client=Non
         res, origen, keys = classify_cached(batch, ticker, tickers, client=client, model=model,
                                             effort=effort, first_pass_model=first_pass_model,
                                             cache=cache, usage=usage, escalate_below=escalate_below)
+    except LLMUnavailable:
+        return lines   # sin crédito o tope diario: el aviso ya salió una vez; solo prefiltro
     except LLMError as e:
         lines.append(f"[{ticker}] LLM: error, se sigue sin clasificar ({e})")
         return lines
