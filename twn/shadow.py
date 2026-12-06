@@ -203,7 +203,8 @@ class ShadowRunner:
                                 timing=timing_at(now)) if group else None)
         ratio = ratio_stats(self.events, before=now, min_n=self.min_n, ticker=ticker)
         rng = compute_range(snap, direction, stats, stop_pct=self.stop_pct,
-                            held=ticker in self.held, ratio=ratio)
+                            held=ticker in self.held, ratio=ratio,
+                            event_type=event_type, confidence=confidence)
         rec = make_record(ticker=ticker, source=source, title=title, published_at=published_at,
                           direction=direction, confidence=confidence, event_type=event_type,
                           reason=reason, snap=snap, rng=rng, created_utc=now)

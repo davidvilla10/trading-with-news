@@ -9,7 +9,7 @@ import pytest
 from twn.backtest.reaction import Bar
 from twn.market_hours import NY_TZ
 from twn.prices import Snapshot, build_snapshot, daily_vol, fetch_snapshot
-from twn.ranges import (RatioStats, ReactionStats, compute_range, format_range, group_for,
+from twn.ranges import (RatioStats, news_factor, ReactionStats, compute_range, format_range, group_for,
                         load_events, ratio_stats, reaction_stats)
 
 UTC = timezone.utc
@@ -300,3 +300,37 @@ def test_formato_nunca_habla_de_cortos_ni_apalancamiento():
 def test_direccion_invalida():
     with pytest.raises(ValueError):
         compute_range(snap(), "up", STATS, stop_pct=0.05)
+
+
+def test_news_factor_tipo_y_confianza():
+    assert news_factor(3.0, None, None) == pytest.approx(3.0)
+    assert news_factor(3.0, "gobierno", 1.0) == pytest.approx(4.5)
+    assert news_factor(3.0, "otro", 1.0) == pytest.approx(2.25)
+    assert news_factor(3.0, "acuerdo", 0.5) == pytest.approx(2.0)     # mitad del extra
+    assert news_factor(3.0, "otro", 0.0) == pytest.approx(1.0)        # nunca menos que un día normal
+    assert news_factor(0.5, "otro", 1.0) == pytest.approx(1.0)
+
+
+def test_sin_grupo_la_zona_depende_del_tipo_y_la_confianza():
+    """Caso real de TSLA: varias noticias sin grupo comparable daban la misma zona."""
+    ratio = RatioStats("TSLA", 30, 2.0, 4.0, True)
+    s = snap(price=100.0, vol=0.02)
+
+    def zona(tipo, conf):
+        r = compute_range(s, "positive", None, stop_pct=0.05, ratio=ratio,
+                          event_type=tipo, confidence=conf)
+        return (r["entry_low"], r["entry_high"], r["no_chase_above"])
+
+    zonas = {zona("gobierno", 0.9), zona("resultados", 0.9), zona("otro", 0.9),
+             zona("resultados", 0.6)}
+    assert len(zonas) == 4
+    # Más confianza o un tipo que mueve más → rango más ancho
+    assert zona("gobierno", 0.9)[2] > zona("resultados", 0.9)[2] > zona("resultados", 0.6)[2]
+
+
+def test_formato_fallback_explica_ajustes():
+    ratio = RatioStats("TSLA", 30, 2.0, 4.0, True)
+    r = compute_range(snap(price=100.0), "positive", None, stop_pct=0.05, ratio=ratio,
+                      event_type="gobierno", confidence=0.8)
+    txt = "\n".join(format_range(r, 20))
+    assert "por ser «gobierno», supuesto" in txt and "confianza 0,80" in txt and "N=30" in txt

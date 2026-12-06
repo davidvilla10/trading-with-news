@@ -174,5 +174,5 @@ def test_sin_grupo_comparable_usa_volatilidad_del_valor(tmp_path):
     rec = handle(runner(tmp_path), group=None, event_type="gobierno",
                  title="US weighs new chip export rules")
     assert rec["range"]["typical_from"] == "volatilidad" and rec["range"]["group"] is None
-    # EVENTS no trae ratio: 2% diario × 2 por defecto, marcado poco fiable
-    assert rec["range"]["typical"] == pytest.approx(0.04) and not rec["range"]["reliable"]
+    # EVENTS no trae ratio: 2× por defecto, ×1,5 por gobierno, confianza 0,9 → 1 + (3-1)·0,9 = 2,8
+    assert rec["range"]["typical"] == pytest.approx(0.02 * 2.8) and not rec["range"]["reliable"]

@@ -62,7 +62,9 @@ rentabilidad anormal frente a QQQ en gap, d0, d1 y d5, y train/test cronológico
   Tipos con equivalente en la SEC: resultados → 2.02 (solo si el titular habla de resultados o
   previsiones), acuerdo → 1.01, directivos → 5.02. Para gobierno, regulación, demandas y "otro"
   se usa la volatilidad diaria del valor por cuánto mueve un día con noticia a ese valor (ratio
-  del backtest). La zona de compra se ensancha con la reacción típica, y si el stop cae dentro
+  del backtest), ajustada por tipo (gobierno y regulación ×1,5, demandas ×1,25, "otro" ×0,75:
+  supuestos que el aviso muestra) y por la confianza del clasificador (con menos confianza se
+  acerca a un día normal). La zona de compra se ensancha con la reacción típica, y si el stop cae dentro
   del rango típico el aviso lo dice.
   Si ya se movió más que lo típico: "ya descontado". Negativas: nunca cortos; zona para reducir
   solo si tienes posición (todavía no hay cartera en el sistema, así que de momento no sale).
