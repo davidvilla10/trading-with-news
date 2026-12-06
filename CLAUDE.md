@@ -37,5 +37,4 @@ Diseño completo: documento "trading-with-news: diseño v1". Estado y comandos: 
 
 ## Limitaciones conocidas (pendientes)
 - `market_hours.py`: festivos NYSE solo para 2026-2027 (fuera de esos años avisa en el log y solo excluye fines de semana). `schedule.market_open/market_close` de `settings.yaml` ya no se usan para el horario.
-- CIK de `settings.yaml` por verificar contra sec.gov.
 - Fase 2 pendiente: clasificador LLM, capa de precios intradía, modo sombra.

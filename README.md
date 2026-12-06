@@ -28,6 +28,6 @@ urgente solo con mercado abierto, noticia nueva y edad <= 5 min, máx. 10 urgent
 Cortos y apalancamiento bloqueados.
 
 ## Cautelas
-- Verifica los CIK de `settings.yaml` en sec.gov.
+- Los CIK de `settings.yaml` están verificados en sec.gov (2026-12-06). Si añades una empresa, comprueba su CIK en https://www.sec.gov/files/company_tickers.json.
 - El horario tiene festivos y cierres anticipados de NYSE solo para 2026-2027: amplía `twn/market_hours.py` antes de 2028.
 - Nunca subas `.env` a Git.
