@@ -38,6 +38,14 @@ GENERIC_PATTERNS: list[tuple[str, str]] = [
     ("consejo de compra", r"\bshould you (buy|sell|avoid|own|hold)\b"),
     ("consejo de compra", r"\bbetter buy\b|\bbuy and hold\b|\bmust-own\b|\bset you up for life\b"),
     ("consejo de compra", r"\b(is it|is this|still) a buy\b|\bbuy (it )?now\b"),
+    # Preguntas de compra: "Is Nvidia Stock a Buy Below $140?", "Buy, Sell or Hold?".
+    # Una subida de recomendación ("upgrades MU to Buy") no es pregunta y sí pasa.
+    ("consejo de compra", r"^(is|are) .{0,80}\ba (good |great |smart )?buy\b|\ba buy\b[^.]*\?"),
+    ("consejo de compra", r"\bbuy,? sell,? or hold\b|\bbuy or sell\b"),
+    ("consejo de compra", r"\bno-brainer\b|\bload up\b|\bbuy the dip\b|\bscreaming buy\b"),
+    ("consejo de compra", r"\btime to (buy|sell)\b|\bwhy i('m| am) (buying|selling)\b"),
+    ("consejo de compra", r"\btop (ai |tech |growth |dividend )?stocks?\b|\bmillionaire\b|\bunstoppable\b"),
+    ("consejo de compra", r"\b(undervalued|bargain|cheap)\b[^.]*\?"),
     ("opinión personal", r"\bhere's what i'm doing\b|\bi'd (buy|hold|sell)\b|\bi wouldn't (buy|sell)\b"),
     ("opinión personal", r"\bi'm \d+\b|\bwhat would (change my mind|get me off)\b"),
     ("predicción", r"^prediction:|\bonce-in-a-(generation|lifetime)\b"),
@@ -46,6 +54,7 @@ GENERIC_PATTERNS: list[tuple[str, str]] = [
     ("cripto", r"\b(bitcoin|ethereum|crypto|xrp)\b"),
     ("fondos", r"\betfs?\b|\bvanguard\b"),
     ("resumen semanal", r"\bthis week in\b|\bwhat to watch\b|\bweek ahead\b"),
+    ("citas", r"\bsteve jobs\b|\bonce said\b|\bquotes? (from|by)\b"),
     ("famosos y carteras", r"\bbillionaire\b|\bsmart money\b|\bcathie wood\b|\bsoros\b|\bbuffett\b"),
 ]
 _GENERIC = [(n, re.compile(p, re.IGNORECASE)) for n, p in GENERIC_PATTERNS]
@@ -82,14 +91,40 @@ def mentions(text: str, ticker: str, aliases: dict[str, list[str]] | None = None
     return False
 
 
+def first_mentioned(text: str, aliases: dict[str, list[str]] | None = None) -> str | None:
+    """Ticker de la watchlist que aparece antes en el texto (o None)."""
+    text = _norm(text)
+    best, pos = None, len(text) + 1
+    for t, names in (aliases or ALIASES).items():
+        pats = [rf"(?<![A-Za-z]){re.escape(t)}(?![A-Za-z])"]
+        pats += [rf"(?i:\b{re.escape(a)}('s)?\b)" for a in names]
+        for pat in pats:
+            m = re.search(pat, text)
+            if m and m.start() < pos:
+                best, pos = t, m.start()
+    return best
+
+
 def prefilter(title: str, summary: str, ticker: str,
               aliases: dict[str, list[str]] | None = None) -> Verdict:
-    """Decide si un titular pasa al clasificador. No consulta red ni LLM."""
+    """Decide si un titular pasa al clasificador. No consulta red ni LLM.
+
+    Finnhub repite el mismo artículo en varios tickers. Para quedarse solo con el dueño:
+    - si el titular nombra a esta empresa, pasa;
+    - si nombra a otra de la watchlist y no a esta, es de otra empresa;
+    - si el titular no nombra a ninguna, decide el resumen: esta empresa tiene que ser
+      la primera de la watchlist que aparece.
+    """
+    al = aliases or ALIASES
     g = generic_reason(title)
     if g:
         return Verdict(False, f"genérico ({g})")
-    if mentions(title, ticker, aliases):
+    if mentions(title, ticker, al):
         return Verdict(True, "nombra la empresa en el titular")
-    if mentions(summary, ticker, aliases):
-        return Verdict(True, "nombra la empresa en el resumen")
+    if first_mentioned(title, al):
+        return Verdict(False, "trata de otra empresa")
+    if mentions(summary, ticker, al):
+        if first_mentioned(summary, al) == ticker:
+            return Verdict(True, "nombra la empresa en el resumen")
+        return Verdict(False, "trata de otra empresa")
     return Verdict(False, "no habla de la empresa")
