@@ -1,0 +1,13 @@
+[Unit]
+Description=trading-with-news: refresco semanal del backtest (rangos de precio)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=twn
+WorkingDirectory=/opt/twn/app
+EnvironmentFile=/etc/twn/twn.env
+ExecStart=/opt/twn/venv/bin/python run_backtest.py
+TimeoutStartSec=2h
+Nice=10

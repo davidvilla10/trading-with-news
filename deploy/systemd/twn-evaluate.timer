@@ -1,0 +1,9 @@
+[Unit]
+Description=trading-with-news: evaluación tras el cierre (17:30 Nueva York)
+
+[Timer]
+OnCalendar=Mon..Fri 17:30 America/New_York
+Persistent=true
+
+[Install]
+WantedBy=timers.target
