@@ -1,0 +1,10 @@
+[Unit]
+Description=trading-with-news: lanza el ciclo sombra cada 5 min (el horario de mercado se decide en código)
+
+[Timer]
+OnCalendar=*:0/5
+Persistent=false
+RandomizedDelaySec=20
+
+[Install]
+WantedBy=timers.target

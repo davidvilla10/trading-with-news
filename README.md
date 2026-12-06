@@ -7,13 +7,14 @@ Diseño completo: documento "trading-with-news: diseño v1" (Claude Docs).
 - ✅ Fase 0: estructura, config YAML, SQLite, reglas de riesgo, prioridad, formato, envío Telegram.
 - 🟡 Fase 1: ingesta SEC EDGAR (8-K, 6-K) y noticias de Finnhub, con reintentos de red y límite de ritmo. Probada con datos de ejemplo. **Falta probarla con red real.**
 - 🟡 Fase 2: prefiltro, clasificador LLM, rangos de precio y modo sombra listos en modo prueba (`--dry-run --llm --shadow`). Falta acumular semanas de avisos sombra y evaluarlos.
-- ⬜ Fases 3-6: evaluador, operar en pequeño, servidor, IBKR.
+- 🟡 Servidor: despliegue del modo sombra listo en `deploy/` (systemd, solo en horario de mercado, sin envíos). Falta contratar el servidor.
+- ⬜ Fases 3-6: evaluador, operar en pequeño, IBKR.
 
 ## Puesta en marcha (Windows)
     conda create -n twn python=3.12 -y && conda activate twn
     pip install -r requirements.txt
     copy .env.example .env      # rellena token, chat id, SEC_USER_AGENT y FINNHUB_API_KEY
-    pytest -q                   # debe dar 172 passed
+    pytest -q                   # debe dar 179 passed
     python send_test.py         # mensaje de prueba a Telegram
     python run_ingest.py --dry-run
     python diag_finnhub.py      # si Finnhub no responde: dónde se corta (no muestra la clave)

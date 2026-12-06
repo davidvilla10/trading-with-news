@@ -1,0 +1,14 @@
+[Unit]
+Description=trading-with-news: ciclo en modo sombra (sin envíos)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=twn
+WorkingDirectory=/opt/twn/app
+# Claves (FINNHUB_API_KEY, SEC_USER_AGENT, ANTHROPIC_API_KEY). Solo legible por root.
+EnvironmentFile=/etc/twn/twn.env
+ExecStart=/opt/twn/venv/bin/python run_scheduled.py ingest
+TimeoutStartSec=15min
+Nice=5

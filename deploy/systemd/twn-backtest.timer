@@ -1,0 +1,9 @@
+[Unit]
+Description=trading-with-news: backtest cada domingo
+
+[Timer]
+OnCalendar=Sun 08:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,49 @@
+# Servidor para el modo sombra
+
+El servidor ejecuta, sin depender del portátil ni de WARP:
+- `run_scheduled.py ingest` cada 5 min; solo trabaja de 30 min antes de la apertura a 30 min
+  después del cierre de NYSE (festivos, cierres anticipados y cambios de hora incluidos, con
+  `twn/market_hours.py`). Lanza `run_ingest.py --dry-run --llm --shadow`: **nunca envía a
+  Telegram** ni escribe en la base de noticias.
+- `run_scheduled.py evaluate` cada día con sesión a las 17:30 de Nueva York: guarda la
+  evaluación de `run_shadow.py` en `data/shadow/reports/AAAA-MM-DD.txt`.
+- `run_backtest.py` los domingos, para tener los rangos de precio al día.
+
+Todo queda en el disco del servidor (`/opt/twn/app/data/`: cachés SQLite, `data/shadow/`).
+
+## Dónde
+Servidor fuera de España (las operadoras españolas bloquean rangos de Cloudflare en días de
+LaLiga, que es lo que cortaba Finnhub). Al crear la cuenta, **no elijas la región de Madrid**.
+
+| Opción | Coste | Pegas |
+|---|---|---|
+| Oracle Cloud Always Free, VM.Standard.E2.1.Micro (1 GB) o A1.Flex (Arm) en Fráncfort | 0 € | Pide tarjeta; a veces no hay capacidad para A1; Oracle puede recuperar instancias "ociosas" (CPU p95 < 20% durante 7 días; según usuarios, pasar la cuenta a Pay As You Go lo evita y sigue a 0 € dentro de los límites) |
+| Google Cloud e2-micro (us-central1/us-east1/us-west1) | ~3,6 $/mes por la IPv4 pública | 1 GB de RAM compartida; 1 GB de salida al mes |
+| Hetzner CX23 (2 vCPU, 4 GB, Helsinki o Núremberg) | 5,99 €/mes + IVA | Ninguna seria; CAX11 (Arm, 6,49 €) si no hay stock |
+| GitHub Actions programado | 0 € en teoría | Repo privado: minutos limitados; el cron se retrasa o se salta; los datos no persisten entre ejecuciones. Descartado |
+
+## Instalación (Ubuntu 24.04)
+1. Crea el servidor con Ubuntu 24.04 y tu clave SSH. Entra: `ssh root@IP` (o `ubuntu@IP` y `sudo -i`).
+2. Copia el instalador desde tu PC (en la carpeta del repo) y ejecútalo en el servidor:
+
+       scp deploy/setup.sh root@IP:/root/
+       bash /root/setup.sh git@github.com:davidvilla10/trading-with-news.git development
+
+3. La primera vez imprime una clave pública: pégala en GitHub → repo → Settings → Deploy keys
+   (sin "Allow write access") y repite el paso 2.
+4. Rellena las claves (solo las de este fichero, **sin token de Telegram**) y repite el paso 2:
+
+       nano /etc/twn/twn.env
+
+## Día a día
+    systemctl list-timers 'twn-*'                 # próximas ejecuciones
+    journalctl -u twn-ingest -f                   # ciclo en directo
+    cat /opt/twn/app/data/shadow/reports/*.txt    # evaluaciones diarias
+    systemd-run --wait -p User=twn -p WorkingDirectory=/opt/twn/app -p EnvironmentFile=/etc/twn/twn.env \
+        /opt/twn/venv/bin/python run_scheduled.py ingest --force    # probar ya, fuera de horario
+    bash /opt/twn/app/deploy/setup.sh git@github.com:davidvilla10/trading-with-news.git development   # actualizar
+
+Para parar: `systemctl disable --now twn-ingest.timer twn-evaluate.timer twn-backtest.timer`.
+
+Coste del LLM: cada ciclo solo clasifica titulares nuevos (el resto sale de `data/llm_cache.db`).
+Vigila la consola de Anthropic la primera semana.
