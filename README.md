@@ -13,7 +13,7 @@ Diseño completo: documento "trading-with-news: diseño v1" (Claude Docs).
     conda create -n twn python=3.12 -y && conda activate twn
     pip install -r requirements.txt
     copy .env.example .env      # rellena token, chat id, SEC_USER_AGENT y FINNHUB_API_KEY
-    pytest -q                   # debe dar 163 passed
+    pytest -q                   # debe dar 164 passed
     python send_test.py         # mensaje de prueba a Telegram
     python run_ingest.py --dry-run
     python diag_finnhub.py      # si Finnhub no responde: dónde se corta (no muestra la clave)
@@ -39,7 +39,7 @@ Diseño completo: documento "trading-with-news: diseño v1" (Claude Docs).
        python run_eval.py data/eval/hoy.json --per-day 160   # coste/día y /mes con 160 titulares nuevos al día
    Toma Opus como referencia y da precisión, cobertura, acuerdo en la dirección y coste de cada
    configuración, con la lista de titulares que gana o pierde. Repetirlo es gratis (caché).
-   Necesita `ANTHROPIC_API_KEY` en `.env` (o `ant auth login`). Modelo y esfuerzo en la sección
+   Necesita `ANTHROPIC_API_KEY` en `.env` (o `ant auth login`). Modelo (hoy Sonnet 5.5, elegido con `run_eval.py`) y esfuerzo en la sección
    `llm` de `settings.yaml`. Por ahora solo actúa en `--dry-run`; a Telegram va lo que pasa el
    prefiltro y tiene palabras clave.
 
