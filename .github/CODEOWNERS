@@ -1,0 +1,6 @@
+# Cambios en estas rutas requieren revisión de David (si se activa "Require review from Code Owners").
+/config/settings.yaml  @davidvilla10
+/CLAUDE.md             @davidvilla10
+/.github/              @davidvilla10
+/twn/risk.py           @davidvilla10
+/twn/priority.py       @davidvilla10
