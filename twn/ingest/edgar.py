@@ -7,7 +7,7 @@ import re
 import time
 import urllib.request
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from twn.ingest.net import RateLimiter, with_retries
 
@@ -88,3 +88,22 @@ def label_items(items: list[str]) -> str:
 
 def is_relevant(form: str, allowed: list[str]) -> bool:
     return form in set(allowed)
+
+
+def is_recent(published_iso: str | None, max_age_days: float | None,
+              now: datetime | None = None) -> bool:
+    """True si la presentación tiene como mucho `max_age_days` días.
+
+    Sin límite configurado (None o 0) todo vale. Sin fecha se conserva: es mejor revisar
+    una presentación de más que perder una nueva por un feed mal formado.
+    """
+    if not max_age_days or not published_iso:
+        return True
+    try:
+        pub = datetime.fromisoformat(published_iso)
+    except ValueError:
+        return True
+    if pub.tzinfo is None:
+        pub = pub.replace(tzinfo=timezone.utc)
+    now = now or datetime.now(timezone.utc)
+    return now - pub <= timedelta(days=max_age_days)
