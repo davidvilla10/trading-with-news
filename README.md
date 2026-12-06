@@ -5,15 +5,15 @@ Diseño completo: documento "trading-with-news: diseño v1" (Claude Docs).
 
 ## Estado
 - ✅ Fase 0: estructura, config YAML, SQLite, reglas de riesgo, prioridad, formato, envío Telegram.
-- 🟡 Fase 1: ingesta SEC EDGAR escrita y probada con datos de ejemplo. **Falta probarla con red real.**
+- 🟡 Fase 1: ingesta SEC EDGAR (8-K, 6-K) y noticias de Finnhub, con reintentos de red y límite de ritmo. Probada con datos de ejemplo. **Falta probarla con red real.**
 - ⬜ Fase 2: clasificador LLM + precios intradía (modo sombra).
 - ⬜ Fases 3-6: evaluador, operar en pequeño, servidor, IBKR.
 
 ## Puesta en marcha (Windows)
     conda create -n twn python=3.12 -y && conda activate twn
     pip install -r requirements.txt
-    copy .env.example .env      # rellena token, chat id y SEC_USER_AGENT
-    pytest -q                   # debe dar 20 passed
+    copy .env.example .env      # rellena token, chat id, SEC_USER_AGENT y FINNHUB_API_KEY
+    pytest -q                   # debe dar 58 passed
     python send_test.py         # mensaje de prueba a Telegram
     python run_ingest.py --dry-run
 
@@ -29,5 +29,6 @@ Cortos y apalancamiento bloqueados.
 
 ## Cautelas
 - Los CIK de `settings.yaml` están verificados en sec.gov (2026-12-06). Si añades una empresa, comprueba su CIK en https://www.sec.gov/files/company_tickers.json.
+- El horario de mercado se calcula en Nueva York (9:30-16:00) y se convierte a Madrid en `twn/market_hours.py`; no se configura en `settings.yaml`.
 - El horario tiene festivos y cierres anticipados de NYSE solo para 2026-2027: amplía `twn/market_hours.py` antes de 2028.
 - Nunca subas `.env` a Git.

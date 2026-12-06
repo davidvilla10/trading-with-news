@@ -50,8 +50,6 @@ finnhub:
     - layoffs
 schedule:
   timezone: Europe/Madrid
-  market_open: "15:30"
-  market_close: "22:00"
   digest_times: ["15:00", "22:00"]
 # CIK verificados contra sec.gov/files/company_tickers.json el 2026-12-06. TSM y ASML presentan 6-K/20-F.
 watchlist:
