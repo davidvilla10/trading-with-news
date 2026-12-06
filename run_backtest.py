@@ -34,11 +34,12 @@ filings = load_filings(cfg["watchlist"], cfg["ingest"]["forms"], ua, cache, args
 end = datetime.now(timezone.utc)
 start = end - timedelta(days=args.days)
 
-bench_bars = {b.day: b for b in load_prices(args.bench, cache, args.refresh, args.offline)}
+rango = {"start": start.date(), "end": end.date()}   # Yahoo y la caché siguen a --days
+bench_bars = {b.day: b for b in load_prices(args.bench, cache, args.refresh, args.offline, **rango)}
 prices, skipped, events = {}, [], []
 for ticker in cfg["watchlist"]:
     try:
-        prices[ticker] = load_prices(ticker, cache, args.refresh, args.offline)
+        prices[ticker] = load_prices(ticker, cache, args.refresh, args.offline, **rango)
     except Exception as e:  # un ticker sin precios no para el resto
         skipped.append(f"{ticker}: sin precios ({type(e).__name__})")
 
