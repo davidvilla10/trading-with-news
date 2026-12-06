@@ -191,3 +191,36 @@ def test_fetch_filings_survives_errors_and_filters_forms(monkeypatch):
     assert len(calls) == 4
     assert out == [{"ticker": "NVDA", "form": "8-K", "items": ["2.02", "9.01"],
                     "published_at": "2026-11-17T21:20:51+00:00", "url": "u1"}]
+
+
+def test_yahoo_url_follows_days_with_warmup():
+    from urllib.parse import parse_qs, urlsplit
+    q = parse_qs(urlsplit(bdata.yahoo_url("NVDA", date(2023, 12, 7), date(2026, 12, 6))).query)
+    p1 = datetime.fromtimestamp(int(q["period1"][0]), UTC).date()
+    p2 = datetime.fromtimestamp(int(q["period2"][0]), UTC).date()
+    assert p1 == date(2023, 12, 7) - bdata.timedelta(days=bdata.WARMUP_DAYS)
+    assert p2 == date(2026, 12, 7)
+    assert "range=" not in bdata.yahoo_url("NVDA", date(2026, 1, 1), date(2026, 2, 1))
+
+
+def test_load_prices_refetches_when_cache_too_short(tmp_path, monkeypatch):
+    corta = [Bar(date(2025, 3, 3), 1.0, 1.0), Bar(date(2025, 3, 4), 1.0, 1.0)]
+    bdata.write_bars_csv(tmp_path / "prices" / "NVDA.csv", corta)
+    pedidas = []
+    larga = [Bar(date(2023, 8, 1), 2.0, 2.0)] + corta
+
+    def fake_fetch(ticker, start, end, **kw):
+        pedidas.append((ticker, start, end))
+        return larga
+
+    monkeypatch.setattr(bdata, "fetch_yahoo", fake_fetch)
+    # cubre el último año: no descarga
+    assert bdata.load_prices("NVDA", tmp_path, start=date(2025, 7, 1), end=date(2026, 1, 1)) == corta
+    assert pedidas == []
+    # 3 años: la caché empieza tarde → descarga y la sustituye
+    got = bdata.load_prices("NVDA", tmp_path, start=date(2023, 12, 7), end=date(2026, 12, 6))
+    assert pedidas == [("NVDA", date(2023, 12, 7), date(2026, 12, 6))] and got[0].day == date(2023, 8, 1)
+    assert bdata.read_bars_csv(tmp_path / "prices" / "NVDA.csv")[0].day == date(2023, 8, 1)
+    # offline: usa la caché aunque sea corta, sin red
+    bdata.write_bars_csv(tmp_path / "prices" / "AMD.csv", corta)
+    assert bdata.load_prices("AMD", tmp_path, offline=True, start=date(2023, 12, 7)) == corta
