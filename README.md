@@ -6,17 +6,28 @@ Diseño completo: documento "trading-with-news: diseño v1" (Claude Docs).
 ## Estado
 - ✅ Fase 0: estructura, config YAML, SQLite, reglas de riesgo, prioridad, formato, envío Telegram.
 - 🟡 Fase 1: ingesta SEC EDGAR (8-K, 6-K) y noticias de Finnhub, con reintentos de red y límite de ritmo. Probada con datos de ejemplo. **Falta probarla con red real.**
-- ⬜ Fase 2: clasificador LLM + precios intradía (modo sombra).
+- 🟡 Fase 2: prefiltro por código y clasificador LLM listos en modo prueba (`--dry-run --llm`). Faltan modo sombra (guardar clasificaciones) y precios intradía.
 - ⬜ Fases 3-6: evaluador, operar en pequeño, servidor, IBKR.
 
 ## Puesta en marcha (Windows)
     conda create -n twn python=3.12 -y && conda activate twn
     pip install -r requirements.txt
     copy .env.example .env      # rellena token, chat id, SEC_USER_AGENT y FINNHUB_API_KEY
-    pytest -q                   # debe dar 81 passed
+    pytest -q                   # debe dar 95 passed
     python send_test.py         # mensaje de prueba a Telegram
     python run_ingest.py --dry-run
     python diag_finnhub.py      # si Finnhub no responde: dónde se corta (no muestra la clave)
+
+## Filtro de noticias (Fase 2)
+    python run_ingest.py --dry-run --fixture tests/fixtures/finnhub_nvda_2026-12-06.json   # sin red
+    python run_ingest.py --dry-run --llm    # clasifica con Claude lo que pasa el prefiltro (gasta API)
+1. **Prefiltro** (`twn/filter/prefilter.py`, gratis): descarta listas de "N acciones", consejos de
+   compra, opinión, cripto, resúmenes semanales y artículos que no nombran a la empresa.
+2. **Clasificador** (`twn/filter/llm.py`): Claude devuelve relevancia, ticker, tipo, dirección,
+   confianza y motivo, en JSON validado en código. No decide precios, tamaños ni stops.
+   Necesita `ANTHROPIC_API_KEY` en `.env` (o `ant auth login`). Modelo y esfuerzo en la sección
+   `llm` de `settings.yaml`. Por ahora solo actúa en `--dry-run`; a Telegram va lo que pasa el
+   prefiltro y tiene palabras clave.
 
 ## Backtest: reacción del precio a las 8-K/6-K
     python run_backtest.py            # último año; descarga SEC + precios diarios (Yahoo) y cachea en data/backtest/

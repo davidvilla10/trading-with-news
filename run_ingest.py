@@ -3,9 +3,13 @@
 Uso:  python run_ingest.py               un ciclo (guarda y avisa por Telegram)
       python run_ingest.py --dry-run     solo imprime; no guarda ni envía
       python run_ingest.py --loop        repite cada ingest.poll_seconds (Ctrl+C para parar)
+      python run_ingest.py --dry-run --llm             además clasifica con el LLM (gasta API)
+      python run_ingest.py --dry-run --fixture F.json  usa noticias de Finnhub guardadas (sin red)
 
 - EDGAR: solo los formularios de ingest.forms (8-K, 6-K...).
-- Finnhub: se guarda todo; a Telegram solo van titulares con palabras clave y hasta un tope diario.
+- Finnhub: se guarda todo; a Telegram solo van titulares que pasan el prefiltro (no genéricos y
+  que nombran la empresa), tienen palabras clave y no superan el tope diario.
+- En --dry-run se muestra solo lo que pasa el prefiltro; con --llm, la clasificación del modelo.
 - La primera pasada de cada fuente con su tabla vacía guarda sin avisar (seed_silently).
 - Los avisos son provisionales (silenciosos): la prioridad real llega con el clasificador (Fase 2).
 """
@@ -14,23 +18,61 @@ import time
 from datetime import datetime, timezone
 
 from twn.config import load_env, load_settings
+from twn.filter.pipeline import dry_report
+from twn.filter.prefilter import prefilter
 from twn.db import (connect, insert_news, is_duplicate_title, mark_notified, notified_today)
 from twn.ingest import finnhub as fh
 from twn.ingest.edgar import feed_url, fetch, is_recent, is_relevant, label_items, parse_feed
 from twn.ingest.net import SourceBreaker
 from twn.telegram_bot import send_message
 
-dry = "--dry-run" in sys.argv
+
+def _arg_value(flag: str) -> str | None:
+    return sys.argv[sys.argv.index(flag) + 1] if flag in sys.argv[:-1] else None
+
+
+fixture = _arg_value("--fixture")
+dry = "--dry-run" in sys.argv or fixture is not None   # con fixture nunca se guarda ni envía
 loop = "--loop" in sys.argv
+use_llm = "--llm" in sys.argv and dry                   # de momento el LLM solo en modo prueba
 cfg, env = load_settings(), load_env()
+lcfg = cfg.get("llm", {})
 ing = cfg["ingest"]
 fcfg = cfg.get("finnhub", {})
 ua = env.get("SEC_USER_AGENT")
-if not ua:
+if not ua and fixture is None:
     raise SystemExit("Falta SEC_USER_AGENT en .env (la SEC exige identificarte)")
 fkey = env.get("FINNHUB_API_KEY")
 token, chat = env.get("TELEGRAM_BOT_TOKEN"), env.get("TELEGRAM_CHAT_ID")
 conn = None if dry else connect()
+
+
+def _llm_client():
+    if not use_llm:
+        return None
+    if not env.get("ANTHROPIC_API_KEY"):
+        print("Sin ANTHROPIC_API_KEY en .env: se muestra solo el prefiltro")
+        return None
+    from twn.filter.llm import make_client
+    return make_client(env["ANTHROPIC_API_KEY"])
+
+
+def _print_dry(ticker: str, items: list[dict], client) -> None:
+    for line in dry_report(items, ticker, list(cfg["watchlist"]), client=client,
+                           model=lcfg.get("model"), effort=lcfg.get("effort"),
+                           min_confidence=lcfg.get("min_confidence", 0.0)):
+        print(line)
+
+
+def run_fixture(path: str) -> int:
+    """Dry-run sin red: JSON de Finnhub guardado (lista o {ticker: lista})."""
+    import json
+    data = json.loads(open(path, encoding="utf-8").read())
+    por_ticker = data if isinstance(data, dict) else {"NVDA": data}
+    client = _llm_client()
+    for ticker, raw in por_ticker.items():
+        _print_dry(ticker, fh.parse_news(json.dumps(raw)), client)
+    return 0
 
 
 def _delay_min(published_iso, received_iso):
@@ -96,6 +138,7 @@ def run_finnhub(seed: bool) -> int:
         return 0
     new_total = 0
     breaker = SourceBreaker(fcfg.get("max_consecutive_failures", 3))
+    client = _llm_client() if dry else None
     for ticker in cfg["watchlist"]:
         if breaker.open:
             print(f"[Finnhub] {breaker.fallos} empresas seguidas sin respuesta: se salta el resto "
@@ -109,12 +152,12 @@ def run_finnhub(seed: bool) -> int:
             print(f"[{ticker}] error Finnhub: {fh.redact(str(e), fkey)}")
             continue
         breaker.ok()
+        if dry:
+            _print_dry(ticker, items, client)
+            time.sleep(0.2)
+            continue
         for it in items:
             hits = fh.keyword_hits(f"{it['title']} {it['summary']}", fcfg.get("keywords", []))
-            if dry:
-                marca = f" ← {', '.join(hits)}" if hits else ""
-                print(f"[{ticker}] FH {it['published_at']} {it['publisher']}: {it['title'][:90]}{marca}")
-                continue
             if is_duplicate_title(conn, ticker, it["title"], fcfg.get("dedupe_hours", 24)):
                 continue
             now = datetime.now(timezone.utc).isoformat()
@@ -124,7 +167,7 @@ def run_finnhub(seed: bool) -> int:
             if not nid:
                 continue
             new_total += 1
-            if seed or not hits:
+            if seed or not hits or not prefilter(it["title"], it["summary"], ticker).keep:
                 continue
             if notified_today(conn, "finnhub") >= fcfg.get("max_telegram_per_day", 15):
                 continue
@@ -150,7 +193,9 @@ def main():
 
 
 if __name__ == "__main__":
-    if loop and not dry:
+    if fixture:
+        run_fixture(fixture)
+    elif loop and not dry:
         while True:
             try:
                 main()
