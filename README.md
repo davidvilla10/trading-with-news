@@ -14,7 +14,7 @@ Diseño completo: documento "trading-with-news: diseño v1" (Claude Docs).
     conda create -n twn python=3.12 -y && conda activate twn
     pip install -r requirements.txt
     copy .env.example .env      # rellena token, chat id, SEC_USER_AGENT y FINNHUB_API_KEY
-    pytest -q                   # debe dar 187 passed
+    pytest -q                   # debe dar 190 passed
     python send_test.py         # mensaje de prueba a Telegram
     python run_ingest.py --dry-run
     python diag_finnhub.py      # si Finnhub no responde: dónde se corta (no muestra la clave)
@@ -45,6 +45,7 @@ Diseño completo: documento "trading-with-news: diseño v1" (Claude Docs).
    prefiltro y tiene palabras clave.
 5. **Gratis con un modelo local (Ollama):** `llm.model: "ollama:qwen3:8b"` (o cualquier modelo de
    `ollama pull`) usa `llm.ollama_host` en vez de la API de Claude; coste 0 y sin clave de Anthropic.
+   En el servidor, `TWN_LLM_MODEL=ollama:qwen3:8b` en `/etc/twn/twn.env` cambia el modelo sin tocar `settings.yaml` (ver `deploy/README.md`).
    Medirlo antes frente a Opus (Opus sale de la caché, no se vuelve a pagar):
        ollama pull qwen3:8b
        python run_eval.py data/eval/hoy.json --configs opus,haiku,ollama:qwen3:8b,ollama:gemma3:4b --per-day 160

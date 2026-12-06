@@ -2,6 +2,8 @@
 # Instala trading-with-news en un servidor Ubuntu 24.04 (Python 3.12) en modo sombra.
 # Uso (como root, en el servidor):  bash setup.sh <url-git-del-repo> [rama]
 # Ejemplo: bash setup.sh git@github.com:davidvilla10/trading-with-news.git development
+# Modelo local gratis (opcional): TWN_OLLAMA_MODEL=qwen3:8b bash setup.sh ...
+#   instala Ollama (https://ollama.com), descarga el modelo y lo activa en /etc/twn/twn.env.
 # Es idempotente: volver a ejecutarlo actualiza el código y las dependencias.
 set -euo pipefail
 
@@ -50,14 +52,30 @@ if [ ! -f /etc/twn/twn.env ]; then
     echo ">> Rellena /etc/twn/twn.env (sudo nano /etc/twn/twn.env) y vuelve a ejecutar este script."
 fi
 
+# Ollama (opcional): solo si se pide con TWN_OLLAMA_MODEL. Escucha solo en localhost.
+if [ -n "${TWN_OLLAMA_MODEL:-}" ]; then
+    command -v ollama >/dev/null || curl -fsSL https://ollama.com/install.sh | sh
+    systemctl enable --now ollama
+    for _ in $(seq 30); do ollama list >/dev/null 2>&1 && break; sleep 2; done
+    ollama pull "$TWN_OLLAMA_MODEL"
+    if grep -q '^TWN_LLM_MODEL=' /etc/twn/twn.env; then
+        sed -i "s|^TWN_LLM_MODEL=.*|TWN_LLM_MODEL=ollama:$TWN_OLLAMA_MODEL|" /etc/twn/twn.env
+    else
+        echo "TWN_LLM_MODEL=ollama:$TWN_OLLAMA_MODEL" >> /etc/twn/twn.env
+    fi
+    echo ">> Clasificador local: ollama:$TWN_OLLAMA_MODEL (quita TWN_LLM_MODEL de /etc/twn/twn.env para volver a Claude)"
+fi
+
 install -m 644 "$APP"/deploy/systemd/twn-*.service "$APP"/deploy/systemd/twn-*.timer /etc/systemd/system/
 systemctl daemon-reload
 
-if grep -qE '^FINNHUB_API_KEY=.+' /etc/twn/twn.env && grep -qE '^ANTHROPIC_API_KEY=.+' /etc/twn/twn.env; then
+if grep -qE '^FINNHUB_API_KEY=.+' /etc/twn/twn.env && grep -qE '^SEC_USER_AGENT=.+@' /etc/twn/twn.env; then
+    grep -qE '^(ANTHROPIC_API_KEY=.+|TWN_LLM_MODEL=ollama:)' /etc/twn/twn.env \
+        || echo ">> Aviso: sin ANTHROPIC_API_KEY ni modelo Ollama, el ciclo solo usará el prefiltro."
     systemctl enable --now twn-ingest.timer twn-evaluate.timer twn-backtest.timer
     # Primer backtest (rangos de precio) si aún no existe.
     [ -f "$APP/data/backtest/events.csv" ] || systemctl start --no-block twn-backtest.service
     echo ">> Listo. Estado: systemctl list-timers 'twn-*'   Registro: journalctl -u twn-ingest -f"
 else
-    echo ">> Temporizadores sin activar: faltan claves en /etc/twn/twn.env."
+    echo ">> Temporizadores sin activar: faltan FINNHUB_API_KEY o SEC_USER_AGENT (con email) en /etc/twn/twn.env."
 fi

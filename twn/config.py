@@ -7,10 +7,20 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def load_settings(path: str | Path | None = None) -> dict:
+# Variables de entorno que pueden cambiar el modelo del clasificador sin tocar settings.yaml
+# (p. ej. en el servidor, desde /etc/twn/twn.env). Solo afectan a la sección llm.
+LLM_ENV_OVERRIDES = {"TWN_LLM_MODEL": "model", "TWN_LLM_FIRST_PASS_MODEL": "first_pass_model"}
+
+
+def load_settings(path: str | Path | None = None, environ: dict | None = None) -> dict:
     p = Path(path) if path else ROOT / "config" / "settings.yaml"
     with open(p, encoding="utf-8") as f:
-        return yaml.safe_load(f)
+        cfg = yaml.safe_load(f)
+    environ = os.environ if environ is None else environ
+    for var, key in LLM_ENV_OVERRIDES.items():
+        if var in environ:
+            cfg.setdefault("llm", {})[key] = environ[var].strip()
+    return cfg
 
 
 def load_env(path: str | Path | None = None) -> dict:

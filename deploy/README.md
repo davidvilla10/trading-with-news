@@ -31,9 +31,20 @@ LaLiga, que es lo que cortaba Finnhub). Al crear la cuenta, **no elijas la regi�
 
 3. La primera vez imprime una clave pública: pégala en GitHub → repo → Settings → Deploy keys
    (sin "Allow write access") y repite el paso 2.
-4. Rellena las claves (solo las de este fichero, **sin token de Telegram**) y repite el paso 2:
+4. Rellena las claves (solo las de este fichero, **sin token de Telegram**; `ANTHROPIC_API_KEY` es opcional) y repite el paso 2:
 
        nano /etc/twn/twn.env
+
+## Modelo local gratis (opcional, Ollama)
+Sin clave de Anthropic, el clasificador puede correr en el propio servidor:
+
+    sudo TWN_OLLAMA_MODEL=qwen3:8b bash setup.sh git@github.com:davidvilla10/trading-with-news.git development
+
+Instala Ollama (solo escucha en localhost), descarga el modelo y pone
+`TWN_LLM_MODEL=ollama:qwen3:8b` en `/etc/twn/twn.env`, que manda sobre `settings.yaml` solo en este
+servidor. Para volver a Claude, borra esa línea. Antes de usarlo, compara su calidad con
+`run_eval.py`. Un modelo de 8B necesita unos 6 GB de RAM: en Oracle usa A1.Flex con 2 OCPU y
+12 GB, y cuenta con que tarde varios segundos por titular (solo CPU).
 
 ## Día a día
     systemctl list-timers 'twn-*'                 # próximas ejecuciones
