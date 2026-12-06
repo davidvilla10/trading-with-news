@@ -6,7 +6,7 @@ from dataclasses import dataclass
 @dataclass
 class NewsContext:
     ticker_in_watchlist: bool
-    event_type: str          # acuerdo, gobierno, regulacion, resultados, directivos, demanda, otro
+    event_type: str          # acuerdo, gobierno, regulacion, resultados, directivos, demanda, analista, otro
     sentiment: str           # positive, negative, neutral
     is_new: bool
     age_seconds: float

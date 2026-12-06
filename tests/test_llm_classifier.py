@@ -190,3 +190,11 @@ def test_configured_llm_model_has_known_price():
     from twn.filter.llm import FALLBACK_MODELS, PRICES_USD_PER_MTOK
     model = load_settings()["llm"]["model"]
     assert model in PRICES_USD_PER_MTOK and model in FALLBACK_MODELS
+
+
+def test_analyst_type_capped_in_code_and_in_prompt():
+    from twn.filter.llm import ANALYST_MAX_CONFIDENCE, EVENT_TYPES, SYSTEM
+    assert "analista" in EVENT_TYPES and "Analyst Sees 60% Upside" in SYSTEM
+    body = json.dumps({"results": [_r("1", event="analista", direction="positive", conf=0.95)]})
+    c = parse_results(body, ["1"], TICKERS)["1"]
+    assert c.event_type == "analista" and c.confidence == ANALYST_MAX_CONFIDENCE
