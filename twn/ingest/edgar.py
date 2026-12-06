@@ -28,8 +28,10 @@ def parse_feed(xml_text: str) -> list[dict]:
         updated = (e.findtext("a:updated", default="", namespaces=NS) or "").strip()
         ext_id = (e.findtext("a:id", default="", namespaces=NS) or url or title).strip()
         form = title.split(" - ")[0].strip() if " - " in title else ""
+        summary = e.findtext("a:summary", default="", namespaces=NS) or ""
         out.append({"external_id": ext_id, "title": title, "url": url,
-                    "published_at": _to_utc_iso(updated), "form": form})
+                    "published_at": _to_utc_iso(updated), "form": form,
+                    "items": extract_items(summary)})
     return out
 
 
@@ -46,3 +48,27 @@ def fetch(url: str, user_agent: str, timeout: int = 15) -> str:
     req = urllib.request.Request(url, headers={"User-Agent": user_agent})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read().decode("utf-8", "replace")
+
+
+# Etiquetas orientativas de los "Items" de un 8-K (no sustituyen al clasificador LLM).
+ITEM_LABELS = {
+    "1.01": "acuerdo material", "1.02": "fin de acuerdo", "1.05": "ciberincidente",
+    "2.01": "adquisición/venta de activos", "2.02": "resultados", "2.03": "deuda/obligación",
+    "2.05": "reestructuración", "3.02": "venta de acciones no registrada",
+    "5.02": "cambios en directivos", "5.07": "votaciones de accionistas",
+    "7.01": "comunicado Reg FD", "8.01": "otros eventos", "9.01": "anexos",
+}
+
+
+def extract_items(summary_html: str) -> list[str]:
+    """Extrae los números de Item (p. ej. '2.02') del resumen de una entrada. Tolerante a formato."""
+    return sorted(set(re.findall(r"Item\s+(\d\.\d{2})", summary_html or "")))
+
+
+def label_items(items: list[str]) -> str:
+    labels = [ITEM_LABELS[i] for i in items if i in ITEM_LABELS and i != "9.01"]
+    return ", ".join(labels)
+
+
+def is_relevant(form: str, allowed: list[str]) -> bool:
+    return form in set(allowed)

@@ -9,6 +9,8 @@ CREATE TABLE IF NOT EXISTS news (
   external_id TEXT NOT NULL,
   ticker TEXT,
   title TEXT NOT NULL,
+  form TEXT,
+  items TEXT,
   url TEXT,
   published_at TEXT,
   received_at TEXT NOT NULL,
@@ -57,12 +59,13 @@ def connect(path: str = "logs/twn.db") -> sqlite3.Connection:
     return conn
 
 
-def insert_news(conn, *, source, external_id, ticker, title, url, published_at, received_at):
+def insert_news(conn, *, source, external_id, ticker, title, url, published_at, received_at,
+                form=None, items=None):
     """Inserta una noticia. Devuelve su id, o None si ya existía (deduplicación)."""
     cur = conn.execute(
-        "INSERT OR IGNORE INTO news(source,external_id,ticker,title,url,published_at,received_at)"
-        " VALUES (?,?,?,?,?,?,?)",
-        (source, external_id, ticker, title, url, published_at, received_at),
+        "INSERT OR IGNORE INTO news(source,external_id,ticker,title,form,items,url,published_at,received_at)"
+        " VALUES (?,?,?,?,?,?,?,?,?)",
+        (source, external_id, ticker, title, form, items, url, published_at, received_at),
     )
     conn.commit()
     return cur.lastrowid if cur.rowcount else None

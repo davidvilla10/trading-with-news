@@ -9,6 +9,11 @@ alerts:
   min_move_pct: 1.0         # movimiento mínimo (abs %) para urgente
   min_n_reliable: 20        # N histórico mínimo para no marcar "poco fiable"
   urgent_event_types: [acuerdo, gobierno, regulacion]
+ingest:
+  forms: ["8-K", "8-K/A", "6-K"]   # solo estas presentaciones son noticias; Form 4, 144, DEFA14A... son ruido
+  count: 40                          # entradas a leer por empresa y ciclo
+  poll_seconds: 120
+  seed_silently: true                # primera ejecución: guardar sin avisar
 schedule:
   timezone: Europe/Madrid
   market_open: "15:30"
