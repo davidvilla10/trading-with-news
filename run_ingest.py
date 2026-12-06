@@ -16,7 +16,8 @@ from datetime import datetime, timezone
 from twn.config import load_env, load_settings
 from twn.db import (connect, insert_news, is_duplicate_title, mark_notified, notified_today)
 from twn.ingest import finnhub as fh
-from twn.ingest.edgar import feed_url, fetch, is_relevant, label_items, parse_feed
+from twn.ingest.edgar import feed_url, fetch, is_recent, is_relevant, label_items, parse_feed
+from twn.ingest.net import SourceBreaker
 from twn.telegram_bot import send_message
 
 dry = "--dry-run" in sys.argv
@@ -65,7 +66,9 @@ def run_edgar(seed: bool) -> int:
         except Exception as e:  # una empresa que falla no debe parar el ciclo
             print(f"[{ticker}] error SEC: {e}")
             continue
-        for it in [i for i in items if is_relevant(i["form"], ing["forms"])]:
+        relevantes = [i for i in items if is_relevant(i["form"], ing["forms"])
+                      and is_recent(i["published_at"], ing.get("max_age_days"))]
+        for it in relevantes:
             now = datetime.now(timezone.utc).isoformat()
             labels = label_items(it["items"])
             if dry:
@@ -92,13 +95,20 @@ def run_finnhub(seed: bool) -> int:
     if not (fcfg.get("enabled") and fkey):
         return 0
     new_total = 0
+    breaker = SourceBreaker(fcfg.get("max_consecutive_failures", 3))
     for ticker in cfg["watchlist"]:
+        if breaker.open:
+            print(f"[Finnhub] {breaker.fallos} empresas seguidas sin respuesta: se salta el resto "
+                  "de este ciclo. Si se repite, ejecuta python diag_finnhub.py")
+            break
         try:
             url = fh.news_url(ticker, fkey, lookback_days=fcfg.get("lookback_days", 1))
             items = fh.parse_news(fh.fetch(url))
         except Exception as e:
+            breaker.fail()
             print(f"[{ticker}] error Finnhub: {fh.redact(str(e), fkey)}")
             continue
+        breaker.ok()
         for it in items:
             hits = fh.keyword_hits(f"{it['title']} {it['summary']}", fcfg.get("keywords", []))
             if dry:

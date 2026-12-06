@@ -1,7 +1,8 @@
 """Ingesta de noticias de empresa de Finnhub (plan gratuito: 60 llamadas/min).
 
-Endpoint: /company-news?symbol=&from=&to=&token=
-El token NUNCA debe aparecer en logs ni mensajes: se redacta en los errores.
+Endpoint: /company-news?symbol=&from=&to=
+La clave viaja en la cabecera X-Finnhub-Token (documentada por Finnhub), no en la URL:
+así no acaba en logs de proxys ni en mensajes de error. Aun así se redacta en los errores.
 """
 from __future__ import annotations
 import json
@@ -66,8 +67,26 @@ class FinnhubError(Exception):
     """Error final de Finnhub con el mensaje ya redactado (sin el token)."""
 
 
+# User-Agent identificable: algunos cortafuegos y CDN frenan o retienen el genérico
+# "Python-urllib/x.y". La SEC ya lo recibía (por eso funcionaba) y Finnhub no.
+USER_AGENT = "trading-with-news/1.0 (+https://github.com/davidvilla10/trading-with-news)"
+
+
 def _token_of(url: str) -> str:
     return (urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).get("token") or [""])[0]
+
+
+def build_request(url: str) -> urllib.request.Request:
+    """Quita el token de la URL y lo manda en la cabecera X-Finnhub-Token, con UA propio."""
+    parts = urllib.parse.urlsplit(url)
+    pares = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+    token = next((v for k, v in pares if k == "token"), "")
+    limpia = urllib.parse.urlunsplit(parts._replace(
+        query=urllib.parse.urlencode([(k, v) for k, v in pares if k != "token"])))
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+    if token:
+        headers["X-Finnhub-Token"] = token
+    return urllib.request.Request(limpia, headers=headers)
 
 
 def fetch(url: str, timeout: int = 15, *, attempts: int = 3, base_delay_s: float = 1.0,
@@ -80,8 +99,10 @@ def fetch(url: str, timeout: int = 15, *, attempts: int = 3, base_delay_s: float
     limiter = FINNHUB_LIMITER if limiter is _DEFAULT else limiter
     token = _token_of(url)
 
+    req = build_request(url)
+
     def _get() -> str:
-        with urllib.request.urlopen(url, timeout=timeout) as r:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
             return r.read().decode("utf-8", "replace")
 
     try:
