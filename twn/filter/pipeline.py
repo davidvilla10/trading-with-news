@@ -107,13 +107,15 @@ def dry_report(items: list[dict], ticker: str, tickers: list[str], *, client=Non
                model: str | None = None, effort: str | None = None,
                min_confidence: float = 0.0, usage: Usage | None = None,
                first_pass_model: str | None = None, cache: LLMCache | None = None,
-               escalate_below: float = ESCALATE_BELOW) -> list[str]:
+               escalate_below: float = ESCALATE_BELOW, on_event=None) -> list[str]:
     """Líneas para imprimir en --dry-run. Con client, clasifica lo que pasa el prefiltro.
 
     Los titulares relevantes del mismo hecho se agrupan en un paso aparte y se muestran juntos:
     el de más confianza como cabecera y el resto con «≡». Un evento cuenta una vez, con la
     confianza de su mejor titular. Los irrelevantes se listan sueltos y no se agrupan.
     Un fallo del LLM se anota en una línea y no corta nada.
+    Con `on_event(c, item)`, se llama una vez por evento relevante (su mejor titular) con
+    confianza >= min_confidence; lo usa el modo sombra.
     """
     kept, dropped = screen(items, ticker)
     lines = [f"[{ticker}] FH {it['published_at']} {it.get('publisher') or ''}: {it['title'][:90]}"
@@ -133,6 +135,7 @@ def dry_report(items: list[dict], ticker: str, tickers: list[str], *, client=Non
         lines.append(f"[{ticker}] LLM: error, se sigue sin clasificar ({e})")
         return lines
     titles = {it["id"]: it["title"] for it in batch}
+    items_by_id = {it["id"]: it for it in batch}
     rel = [{"id": i, "title": titles[i], "reason": c.reason} for i, c in res.items() if c.relevant]
     grupos, err = grouped_cached(rel, ticker, keys, client=client, model=model, effort=effort,
                                  cache=cache, usage=usage)
@@ -144,6 +147,8 @@ def dry_report(items: list[dict], ticker: str, tickers: list[str], *, client=Non
         c = res[cabeza]
         if c.confidence >= min_confidence:
             relevantes += 1
+            if on_event is not None:
+                on_event(c, items_by_id[cabeza])
         extra = f" (+{len(grupo) - 1} del mismo evento: {etiqueta})" if len(grupo) > 1 else ""
         lines.append(format_line(c, titles[cabeza]) + extra)
         lines += [f"      ≡ {titles[i][:80]}" for i in grupo if i != cabeza]

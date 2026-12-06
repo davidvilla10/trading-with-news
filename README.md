@@ -6,14 +6,14 @@ Diseño completo: documento "trading-with-news: diseño v1" (Claude Docs).
 ## Estado
 - ✅ Fase 0: estructura, config YAML, SQLite, reglas de riesgo, prioridad, formato, envío Telegram.
 - 🟡 Fase 1: ingesta SEC EDGAR (8-K, 6-K) y noticias de Finnhub, con reintentos de red y límite de ritmo. Probada con datos de ejemplo. **Falta probarla con red real.**
-- 🟡 Fase 2: prefiltro por código y clasificador LLM listos en modo prueba (`--dry-run --llm`). Faltan modo sombra (guardar clasificaciones) y precios intradía.
+- 🟡 Fase 2: prefiltro, clasificador LLM, rangos de precio y modo sombra listos en modo prueba (`--dry-run --llm --shadow`). Falta acumular semanas de avisos sombra y evaluarlos.
 - ⬜ Fases 3-6: evaluador, operar en pequeño, servidor, IBKR.
 
 ## Puesta en marcha (Windows)
     conda create -n twn python=3.12 -y && conda activate twn
     pip install -r requirements.txt
     copy .env.example .env      # rellena token, chat id, SEC_USER_AGENT y FINNHUB_API_KEY
-    pytest -q                   # debe dar 118 passed
+    pytest -q                   # debe dar 155 passed
     python send_test.py         # mensaje de prueba a Telegram
     python run_ingest.py --dry-run
     python diag_finnhub.py      # si Finnhub no responde: dónde se corta (no muestra la clave)
@@ -48,6 +48,22 @@ Escribe `data/backtest/report.md` (tablas por tipo de item con N, media, mediana
 rentabilidad anormal frente a QQQ en gap, d0, d1 y d5, y train/test cronológico) y
 `data/backtest/events.csv`. No envía nada ni toca la base de datos. Si Yahoo falla, deja un CSV
 `date,open,close` por ticker en `data/backtest/prices/`.
+
+## Rangos de precio y modo sombra (Fase 2)
+    python run_ingest.py --dry-run --llm --shadow   # avisos de PRUEBA con rango; no se envían
+    python run_shadow.py                            # qué hizo el precio después de cada aviso
+- **Precio** (`twn/prices.py`): último precio, cierre anterior y volatilidad diaria desde Yahoo
+  (sin clave). Con el mercado abierto, un precio de hace más de 20 min sale como desfasado.
+- **Rango** (`twn/ranges.py`), calculado en código; el LLM solo da la dirección:
+  reacción típica del mismo tipo de evento en el backtest (|anormal d0|, solo eventos anteriores,
+  con su N), zona orientativa de compra, "no perseguir sobre" y stop de `risk.suggested_stop_pct`.
+  Si ya se movió más que lo típico: "ya descontado". Negativas: nunca cortos; zona para reducir
+  solo si tienes posición (todavía no hay cartera en el sistema, así que de momento no sale).
+  Sin `data/backtest/events.csv` usa solo la volatilidad y lo marca poco fiable.
+- **Modo sombra** (`twn/shadow.py`): imprime el aviso marcado como 🧪 PRUEBA y lo guarda en
+  `data/shadow/alerts.jsonl` (fuera de Git), una vez por titular y solo si tiene menos de 24 h.
+  `run_shadow.py` mide d0/d1 frente al precio del aviso, acierto de dirección, si cerró dentro
+  del rango típico y si tocó el stop (con cierres diarios), siempre con N.
 
 ## Crear el bot
 1. En Telegram, habla con @BotFather, /newbot, copia el token a `.env`.
