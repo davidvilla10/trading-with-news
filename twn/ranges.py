@@ -43,6 +43,19 @@ EARNINGS_RE = re.compile(
     r"outlook|forecast|beats?|miss(es|ed)?|resultados|trimestr|beneficio)", re.I)
 # Si no hay histórico de noticias, cuánto más se mueve un día con noticia que uno normal.
 DEFAULT_NEWS_RATIO = 2.0
+# Sin grupo comparable, factor por tipo de noticia sobre el ratio de un día con noticia.
+# Son supuestos (no salen del backtest: la SEC no tiene presentaciones de estos tipos), por eso
+# el aviso los muestra. Gobierno y regulación (aranceles, exportación, investigaciones) suelen
+# mover más que una noticia corriente; "otro" menos.
+EVENT_TYPE_NEWS_MULT = {
+    "gobierno": 1.5,
+    "regulacion": 1.5,
+    "demanda": 1.25,
+    "resultados": 1.0,   # ventas, entregas, matriculaciones: datos operativos sin 8-K de resultados
+    "acuerdo": 1.0,
+    "directivos": 1.0,
+    "otro": 0.75,
+}
 
 # Anchura de las zonas en fracciones de la volatilidad diaria (mediana de |rent. diaria|).
 # Zonas en fracciones de la reacción típica del evento (más ancha cuanto más mueve ese tipo
@@ -149,8 +162,21 @@ def _r(x: float) -> float:
     return round(x, 2)
 
 
+def news_factor(base_ratio: float, event_type: str | None, confidence: float | None) -> float:
+    """Veces lo normal que se espera que mueva esta noticia, sin grupo comparable.
+
+    Parte del ratio de un día con noticia, lo ajusta por el tipo (EVENT_TYPE_NEWS_MULT) y lo
+    acerca a un día normal (1×) cuanto menor es la confianza del clasificador: con confianza 0,5
+    solo cuenta la mitad del movimiento extra. Nunca baja de 1× (un día normal).
+    """
+    mult = EVENT_TYPE_NEWS_MULT.get(event_type or "", 1.0)
+    conf = 1.0 if confidence is None else min(max(confidence, 0.0), 1.0)
+    return max(1.0, 1.0 + (base_ratio * mult - 1.0) * conf)
+
+
 def compute_range(snap: Snapshot, direction: str, stats: ReactionStats | None, *,
-                  stop_pct: float, held: bool = False, ratio: RatioStats | None = None) -> dict:
+                  stop_pct: float, held: bool = False, ratio: RatioStats | None = None,
+                  event_type: str | None = None, confidence: float | None = None) -> dict:
     """Rango orientativo. Devuelve un dict con 'action' y los niveles (o None).
 
     action: 'zona_compra' | 'ya_descontado' | 'zona_reducir' | 'sin_accion' | 'info'.
@@ -165,9 +191,10 @@ def compute_range(snap: Snapshot, direction: str, stats: ReactionStats | None, *
     if stats is not None:
         typ, p90, n, reliable, origen = stats.median_abs, stats.p90_abs, stats.n, stats.reliable, "historico"
     else:
-        r_med = ratio.median if ratio else DEFAULT_NEWS_RATIO
-        typ = vol * r_med
-        p90 = vol * ratio.p90 if ratio else None
+        r_base = ratio.median if ratio else DEFAULT_NEWS_RATIO
+        r_eff = news_factor(r_base, event_type, confidence)
+        typ = vol * r_eff
+        p90 = vol * news_factor(ratio.p90, event_type, confidence) if ratio else None
         n, reliable, origen = (ratio.n if ratio else 0), bool(ratio and ratio.reliable), "volatilidad"
     half = max(MIN_BAND_VOL * vol, 0.0)   # mínimo de media zona
     typical_low, typical_high = ref * (1 - typ), ref * (1 + typ)
@@ -178,6 +205,8 @@ def compute_range(snap: Snapshot, direction: str, stats: ReactionStats | None, *
         "group": stats.group if stats else None, "timing": stats.timing if stats else None,
         "ratio_scope": ratio.scope if (stats is None and ratio) else None,
         "ratio_median": (ratio.median if ratio else DEFAULT_NEWS_RATIO) if stats is None else None,
+        "ratio_effective": typ / vol if (stats is None and vol) else None,
+        "event_type": event_type, "confidence": confidence,
         "stale": snap.stale, "entry_low": None, "entry_high": None, "no_chase_above": None,
         "stop": None, "stop_in_noise": False, "reduce_low": None, "reduce_high": None,
         "typical_low": _r(typical_low), "typical_high": _r(typical_high),
@@ -232,10 +261,20 @@ def format_range(rng: dict, min_n: int) -> list[str]:
         fiable = "" if rng["n"] >= min_n else " (poco fiable)"
         quien = {None: "sin histórico, se supone", "todas": "de toda la lista"}.get(
             rng.get("ratio_scope"), f"de {rng.get('ratio_scope')}")
-        ratio = f"{rng.get('ratio_median') or DEFAULT_NEWS_RATIO:.1f}".replace(".", ",")
+        def _x(v: float) -> str:
+            return f"{v:.1f}".replace(".", ",")
+        base = rng.get("ratio_median") or DEFAULT_NEWS_RATIO
+        ajustes = []
+        mult = EVENT_TYPE_NEWS_MULT.get(rng.get("event_type") or "", 1.0)
+        if mult != 1.0:
+            ajustes.append(f"×{_x(mult)} por ser «{rng['event_type']}», supuesto")
+        if rng.get("confidence") is not None and rng["confidence"] < 1.0:
+            ajustes.append(f"confianza {rng['confidence']:.2f}".replace(".", ","))
+        extra = f"; {', '.join(ajustes)}" if ajustes else ""
+        efectivo = rng.get("ratio_effective") or base
         lines.append(f"Sin histórico comparable para este tipo de noticia: volatilidad diaria "
-                     f"±{_pct(rng['vol_daily'])} × {ratio} (día con noticia, {quien}) = "
-                     f"±{_pct(rng['typical'])} · N={rng['n']}{fiable}")
+                     f"±{_pct(rng['vol_daily'])} × {_x(efectivo)} (día con noticia {_x(base)}×, "
+                     f"{quien}{extra}) = ±{_pct(rng['typical'])} · N={rng['n']}{fiable}")
     lines.append(f"Precio {_px(rng['price'])} · cierre anterior {_px(rng['ref_close'])} "
                  f"({_pct(rng['moved'], True)}) · rango típico {_px(rng['typical_low'])}–"
                  f"{_px(rng['typical_high'])}")
