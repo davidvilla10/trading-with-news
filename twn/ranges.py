@@ -290,7 +290,9 @@ def format_range(rng: dict, min_n: int) -> list[str]:
             lines.append(f"«{rng['group']}» daría ±{_pct(rng['group_typical'])} (N={gn}{gfiable}): "
                          "se usa la reacción del propio valor, que es mayor o más fiable.")
         efectivo = rng.get("ratio_effective") or base
-        lines.append(f"Sin histórico comparable para este tipo de noticia: volatilidad diaria "
+        cabeza = ("Reacción del propio valor" if rng.get("group")
+                  else "Sin histórico comparable para este tipo de noticia")
+        lines.append(f"{cabeza}: volatilidad diaria "
                      f"±{_pct(rng['vol_daily'])} × {_x(efectivo)} (día con noticia {_x(base)}×, "
                      f"{quien}{extra}) = ±{_pct(rng['typical'])} · N={rng['n']}{fiable}")
     lines.append(f"Precio {_px(rng['price'])} · cierre anterior {_px(rng['ref_close'])} "
