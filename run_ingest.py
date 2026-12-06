@@ -1,18 +1,21 @@
-"""Ciclo de ingesta SEC EDGAR para la watchlist (Fase 1, sin LLM).
+"""Ciclo de ingesta (Fase 1, sin LLM): SEC EDGAR + noticias de Finnhub.
 
 Uso:  python run_ingest.py               un ciclo (guarda y avisa por Telegram)
-      python run_ingest.py --dry-run     solo imprime las noticias relevantes; no guarda ni envía
+      python run_ingest.py --dry-run     solo imprime; no guarda ni envía
       python run_ingest.py --loop        repite cada ingest.poll_seconds (Ctrl+C para parar)
 
-Solo se tratan como noticia los formularios de ingest.forms (8-K, 6-K...).
-La primera ejecución con la base vacía guarda el histórico SIN avisar (seed_silently).
+- EDGAR: solo los formularios de ingest.forms (8-K, 6-K...).
+- Finnhub: se guarda todo; a Telegram solo van titulares con palabras clave y hasta un tope diario.
+- La primera pasada de cada fuente con su tabla vacía guarda sin avisar (seed_silently).
+- Los avisos son provisionales (silenciosos): la prioridad real llega con el clasificador (Fase 2).
 """
 import sys
 import time
 from datetime import datetime, timezone
 
 from twn.config import load_env, load_settings
-from twn.db import connect, insert_news
+from twn.db import (connect, insert_news, is_duplicate_title, mark_notified, notified_today)
+from twn.ingest import finnhub as fh
 from twn.ingest.edgar import feed_url, fetch, is_relevant, label_items, parse_feed
 from twn.telegram_bot import send_message
 
@@ -20,9 +23,11 @@ dry = "--dry-run" in sys.argv
 loop = "--loop" in sys.argv
 cfg, env = load_settings(), load_env()
 ing = cfg["ingest"]
+fcfg = cfg.get("finnhub", {})
 ua = env.get("SEC_USER_AGENT")
 if not ua:
     raise SystemExit("Falta SEC_USER_AGENT en .env (la SEC exige identificarte)")
+fkey = env.get("FINNHUB_API_KEY")
 token, chat = env.get("TELEGRAM_BOT_TOKEN"), env.get("TELEGRAM_CHAT_ID")
 conn = None if dry else connect()
 
@@ -35,20 +40,36 @@ def _delay_min(published_iso, received_iso):
     return max(0.0, (rec - pub).total_seconds() / 60)
 
 
-def run_cycle(seed: bool) -> int:
+def _is_seed(source: str) -> bool:
+    if conn is None or not ing.get("seed_silently"):
+        return False
+    return conn.execute("SELECT COUNT(*) FROM news WHERE source=?", (source,)).fetchone()[0] == 0
+
+
+def _notify(text: str, ticker: str) -> bool:
+    if not (token and chat):
+        return False
+    try:
+        send_message(token, chat, text, silent=True)
+        return True
+    except Exception as e:
+        print(f"[{ticker}] no se pudo enviar a Telegram: {e}")
+        return False
+
+
+def run_edgar(seed: bool) -> int:
     new_total = 0
     for ticker, info in cfg["watchlist"].items():
         try:
             items = parse_feed(fetch(feed_url(info["cik"], count=ing["count"]), ua))
         except Exception as e:  # una empresa que falla no debe parar el ciclo
-            print(f"[{ticker}] error: {e}")
+            print(f"[{ticker}] error SEC: {e}")
             continue
-        relevant = [it for it in items if is_relevant(it["form"], ing["forms"])]
-        for it in relevant:
+        for it in [i for i in items if is_relevant(i["form"], ing["forms"])]:
             now = datetime.now(timezone.utc).isoformat()
             labels = label_items(it["items"])
             if dry:
-                print(f"[{ticker}] {it['published_at']} {it['form']} {','.join(it['items'])} {labels}".rstrip())
+                print(f"[{ticker}] SEC {it['published_at']} {it['form']} {','.join(it['items'])} {labels}".rstrip())
                 continue
             nid = insert_news(conn, source="edgar", external_id=it["external_id"], ticker=ticker,
                               title=it["title"], url=it["url"], published_at=it["published_at"],
@@ -56,29 +77,66 @@ def run_cycle(seed: bool) -> int:
             if not nid:
                 continue
             new_total += 1
-            if seed or not (token and chat):
+            if seed:
                 continue
             d = _delay_min(it["published_at"], now)
             retraso = f" · llegó con {d:.0f} min de retraso" if d is not None else ""
-            texto = f"⚪ {ticker} · {it['form']}" + (f" ({labels})" if labels else "") + retraso + f"\n{it['url']}"
-            try:
-                send_message(token, chat, texto, silent=True)
-            except Exception as e:
-                print(f"[{ticker}] no se pudo enviar a Telegram: {e}")
-        time.sleep(0.2)  # cortesía con la SEC (límite ~10 req/s)
+            if _notify(f"⚪ {ticker} · SEC {it['form']}" + (f" ({labels})" if labels else "")
+                       + retraso + f"\n{it['url']}", ticker):
+                mark_notified(conn, nid)
+        time.sleep(0.2)  # cortesía con la SEC
+    return new_total
+
+
+def run_finnhub(seed: bool) -> int:
+    if not (fcfg.get("enabled") and fkey):
+        return 0
+    new_total = 0
+    for ticker in cfg["watchlist"]:
+        try:
+            url = fh.news_url(ticker, fkey, lookback_days=fcfg.get("lookback_days", 1))
+            items = fh.parse_news(fh.fetch(url))
+        except Exception as e:
+            print(f"[{ticker}] error Finnhub: {fh.redact(str(e), fkey)}")
+            continue
+        for it in items:
+            hits = fh.keyword_hits(f"{it['title']} {it['summary']}", fcfg.get("keywords", []))
+            if dry:
+                marca = f" ← {', '.join(hits)}" if hits else ""
+                print(f"[{ticker}] FH {it['published_at']} {it['publisher']}: {it['title'][:90]}{marca}")
+                continue
+            if is_duplicate_title(conn, ticker, it["title"], fcfg.get("dedupe_hours", 24)):
+                continue
+            now = datetime.now(timezone.utc).isoformat()
+            nid = insert_news(conn, source="finnhub", external_id=it["external_id"], ticker=ticker,
+                              title=it["title"], url=it["url"], published_at=it["published_at"],
+                              received_at=now, summary=it["summary"], publisher=it["publisher"])
+            if not nid:
+                continue
+            new_total += 1
+            if seed or not hits:
+                continue
+            if notified_today(conn, "finnhub") >= fcfg.get("max_telegram_per_day", 15):
+                continue
+            d = _delay_min(it["published_at"], now)
+            retraso = f" · hace {d:.0f} min" if d is not None else ""
+            if _notify(f"🟡 {ticker} · {it['publisher']}{retraso}\n{it['title']}\n"
+                       f"Palabras clave: {', '.join(hits)}\n{it['url']}", ticker):
+                mark_notified(conn, nid)
+        time.sleep(0.2)
     return new_total
 
 
 def main():
-    seed = False
-    if conn is not None and ing.get("seed_silently"):
-        seed = conn.execute("SELECT COUNT(*) FROM news").fetchone()[0] == 0
-        if seed:
-            print("Base vacía: primera pasada silenciosa (se guarda el histórico, sin avisos).")
-    n = run_cycle(seed)
+    seed_e, seed_f = _is_seed("edgar"), _is_seed("finnhub")
+    if seed_e or seed_f:
+        print("Primera pasada silenciosa en: " + ", ".join(
+            n for n, s in (("EDGAR", seed_e), ("Finnhub", seed_f)) if s))
+    ne = run_edgar(seed_e)
+    nf = run_finnhub(seed_f)
     if not dry:
-        print(f"{datetime.now():%H:%M:%S} · noticias nuevas guardadas: {n}")
-    return n
+        print(f"{datetime.now():%H:%M:%S} · nuevas: SEC {ne}, Finnhub {nf}")
+    return ne + nf
 
 
 if __name__ == "__main__":
@@ -87,7 +145,7 @@ if __name__ == "__main__":
             try:
                 main()
             except Exception as e:
-                print(f"error en el ciclo: {e}")
+                print(f"error en el ciclo: {fh.redact(str(e), fkey)}")
             time.sleep(ing["poll_seconds"])
     else:
         main()

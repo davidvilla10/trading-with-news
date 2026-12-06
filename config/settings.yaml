@@ -14,6 +14,40 @@ ingest:
   count: 40                          # entradas a leer por empresa y ciclo
   poll_seconds: 120
   seed_silently: true                # primera ejecución: guardar sin avisar
+finnhub:
+  enabled: true
+  lookback_days: 1
+  max_telegram_per_day: 15        # tope de avisos de esta fuente (prefiltro provisional)
+  dedupe_hours: 24                # mismo titular en la misma empresa = duplicado
+  keywords:                       # prefiltro provisional hasta el clasificador LLM (Fase 2)
+    - agreement
+    - deal
+    - partnership
+    - contract
+    - acquire
+    - acquisition
+    - merger
+    - investment
+    - government
+    - white house
+    - tariff
+    - export
+    - ban
+    - restriction
+    - sanction
+    - subsidy
+    - chips act
+    - approval
+    - approve
+    - lawsuit
+    - antitrust
+    - investigation
+    - ceo
+    - jensen huang
+    - guidance
+    - recall
+    - breach
+    - layoffs
 schedule:
   timezone: Europe/Madrid
   market_open: "15:30"

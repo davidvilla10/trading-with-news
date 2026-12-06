@@ -51,21 +51,64 @@ CREATE TABLE IF NOT EXISTS equity (
 """
 
 
+# Columnas añadidas después del primer esquema: se migran en bases ya existentes.
+MIGRATIONS = {"news": [("summary", "TEXT"), ("publisher", "TEXT"), ("notified", "INTEGER DEFAULT 0")]}
+
+
+def _migrate(conn) -> None:
+    for table, cols in MIGRATIONS.items():
+        have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        for name, decl in cols:
+            if name not in have:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {decl}")
+    conn.commit()
+
+
 def connect(path: str = "logs/twn.db") -> sqlite3.Connection:
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
     conn.executescript(SCHEMA)
+    _migrate(conn)
     return conn
 
 
 def insert_news(conn, *, source, external_id, ticker, title, url, published_at, received_at,
-                form=None, items=None):
+                form=None, items=None, summary=None, publisher=None):
     """Inserta una noticia. Devuelve su id, o None si ya existía (deduplicación)."""
     cur = conn.execute(
-        "INSERT OR IGNORE INTO news(source,external_id,ticker,title,form,items,url,published_at,received_at)"
-        " VALUES (?,?,?,?,?,?,?,?,?)",
-        (source, external_id, ticker, title, form, items, url, published_at, received_at),
+        "INSERT OR IGNORE INTO news(source,external_id,ticker,title,form,items,url,published_at,received_at,"
+        "summary,publisher) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        (source, external_id, ticker, title, form, items, url, published_at, received_at, summary, publisher),
     )
     conn.commit()
     return cur.lastrowid if cur.rowcount else None
+
+
+def normalize_title(title: str) -> str:
+    """Minúsculas, sin puntuación ni espacios repetidos: para detectar titulares duplicados."""
+    import re
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9 ]", " ", (title or "").lower())).strip()
+
+
+def is_duplicate_title(conn, ticker: str, title: str, hours: int = 24) -> bool:
+    """True si ya hay una noticia con el mismo titular (normalizado) para ese valor en las últimas horas."""
+    norm = normalize_title(title)
+    rows = conn.execute(
+        "SELECT title FROM news WHERE ticker=? AND received_at >= datetime('now', ?)",
+        (ticker, f"-{int(hours)} hours"),
+    ).fetchall()
+    return any(normalize_title(r["title"]) == norm for r in rows)
+
+
+def mark_notified(conn, news_id: int) -> None:
+    conn.execute("UPDATE news SET notified=1 WHERE id=?", (news_id,))
+    conn.commit()
+
+
+def notified_today(conn, source: str) -> int:
+    """Avisos enviados hoy (día UTC) de una fuente, para aplicar el tope diario."""
+    return conn.execute(
+        "SELECT COUNT(*) FROM news WHERE source=? AND notified=1 AND date(received_at)=date('now')",
+        (source,),
+    ).fetchone()[0]
