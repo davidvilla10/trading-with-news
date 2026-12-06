@@ -105,11 +105,14 @@ def _on_llm_event(ticker: str):
 def _llm_client():
     if not use_llm:
         return None
-    if not env.get("ANTHROPIC_API_KEY"):
+    from twn.filter.llm import make_client
+    from twn.filter.ollama_backend import is_ollama
+    models = [lcfg.get("model") or "", lcfg.get("first_pass_model") or ""]
+    needs_claude = any(m and not is_ollama(m) for m in models)
+    if needs_claude and not env.get("ANTHROPIC_API_KEY"):
         print("Sin ANTHROPIC_API_KEY en .env: se muestra solo el prefiltro")
         return None
-    from twn.filter.llm import make_client
-    return make_client(env["ANTHROPIC_API_KEY"])
+    return make_client(env.get("ANTHROPIC_API_KEY"), ollama_host=lcfg.get("ollama_host"))
 
 
 def _print_dry(ticker: str, items: list[dict], client) -> None:

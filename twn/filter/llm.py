@@ -98,7 +98,7 @@ class Usage:
         """Coste estimado total; None si algún modelo no tiene precio conocido."""
         total = 0.0
         for model, (_, tin, tout, cw, cr) in self.by_model.items():
-            p = PRICES_USD_PER_MTOK.get(model)
+            p = (0.0, 0.0) if model.startswith("ollama:") else PRICES_USD_PER_MTOK.get(model)
             if p is None:
                 return None
             total += ((tin + 1.25 * cw + 0.1 * cr) * p[0] + tout * p[1]) / 1_000_000
@@ -191,10 +191,18 @@ def parse_results(text: str, ids: list[str], tickers: list[str]) -> dict[str, Cl
     return out
 
 
-def make_client(api_key: str | None = None):
-    """Cliente de Anthropic. Sin clave explícita, el SDK la busca en el entorno."""
-    import anthropic  # import tardío: los tests y el prefiltro no lo necesitan
-    return anthropic.Anthropic(api_key=api_key) if api_key else anthropic.Anthropic()
+def make_client(api_key: str | None = None, ollama_host: str | None = None):
+    """Cliente que sirve a Claude y a Ollama ("ollama:modelo").
+
+    Con api_key se usa Claude; sin ella, solo los modelos de Ollama (gratis, locales).
+    """
+    from twn.filter.ollama_backend import RoutingClient
+
+    def anthropic_client():
+        import anthropic  # import tardío: los tests y el prefiltro no lo necesitan
+        return anthropic.Anthropic(api_key=api_key)
+
+    return RoutingClient(anthropic_client if api_key else None, host=ollama_host)
 
 
 def classify(items: list[dict], ticker: str, tickers: list[str], *, client,
@@ -223,6 +231,8 @@ def call_json(client, *, model: str, effort: str, system: str, prompt: str, sche
               usage: Usage | None = None, max_tokens: int = 8000) -> str:
     """Una llamada con salida JSON Schema. Devuelve el texto JSON o lanza LLMError."""
     extra = {"betas": [FALLBACK_BETA], "fallbacks": "default"} if model in FALLBACK_MODELS else {}
+    if model.startswith("ollama:"):
+        max_tokens = min(max_tokens, 4000)
     try:
         resp = client.beta.messages.create(
             model=model,

@@ -14,7 +14,7 @@ Diseño completo: documento "trading-with-news: diseño v1" (Claude Docs).
     conda create -n twn python=3.12 -y && conda activate twn
     pip install -r requirements.txt
     copy .env.example .env      # rellena token, chat id, SEC_USER_AGENT y FINNHUB_API_KEY
-    pytest -q                   # debe dar 182 passed
+    pytest -q                   # debe dar 187 passed
     python send_test.py         # mensaje de prueba a Telegram
     python run_ingest.py --dry-run
     python diag_finnhub.py      # si Finnhub no responde: dónde se corta (no muestra la clave)
@@ -36,13 +36,19 @@ Diseño completo: documento "trading-with-news: diseño v1" (Claude Docs).
    Antes del LLM se quitan gratis las copias casi literales del mismo titular.
 4. **Medir calidad frente a coste** sobre los mismos titulares:
        python run_ingest.py --dry-run --save-fixture data/eval/hoy.json
-       python run_eval.py data/eval/hoy.json      # opus, haiku_opus, haiku_opus_07, sonnet, haiku_sonnet, haiku, haiku_titulos
+       python run_eval.py data/eval/hoy.json      # opus, haiku_opus, haiku_opus_07, sonnet, haiku_sonnet, haiku, haiku_medium, haiku_titulos
        python run_eval.py data/eval/hoy.json --per-day 160   # coste/día y /mes con 160 titulares nuevos al día
    Toma Opus como referencia y da precisión, cobertura, acuerdo en la dirección y coste de cada
    configuración, con la lista de titulares que gana o pierde. Repetirlo es gratis (caché).
-   Necesita `ANTHROPIC_API_KEY` en `.env` (o `ant auth login`). Modelo (hoy Sonnet 5.5, elegido con `run_eval.py`) y esfuerzo en la sección
+   Necesita `ANTHROPIC_API_KEY` en `.env` (o `ant auth login`). Modelo (hoy Haiku 5.5, el más barato medido: ~0,3 $/mes) y esfuerzo en la sección
    `llm` de `settings.yaml`. Por ahora solo actúa en `--dry-run`; a Telegram va lo que pasa el
    prefiltro y tiene palabras clave.
+5. **Gratis con un modelo local (Ollama):** `llm.model: "ollama:qwen3:8b"` (o cualquier modelo de
+   `ollama pull`) usa `llm.ollama_host` en vez de la API de Claude; coste 0 y sin clave de Anthropic.
+   Medirlo antes frente a Opus (Opus sale de la caché, no se vuelve a pagar):
+       ollama pull qwen3:8b
+       python run_eval.py data/eval/hoy.json --configs opus,haiku,ollama:qwen3:8b,ollama:gemma3:4b --per-day 160
+   La columna `s/titular` da la latencia en CPU.
 
 ## Backtest: reacción del precio a las 8-K/6-K
     python run_backtest.py            # último año (--days N para más); descarga SEC + precios diarios (Yahoo) y cachea en data/backtest/
