@@ -128,3 +128,23 @@ def prefilter(title: str, summary: str, ticker: str,
             return Verdict(True, "nombra la empresa en el resumen")
         return Verdict(False, "trata de otra empresa")
     return Verdict(False, "no habla de la empresa")
+
+
+_STOP = {"the", "a", "an", "to", "of", "in", "on", "for", "and", "as", "at", "is", "its", "with", "by"}
+
+
+def title_tokens(title: str) -> frozenset[str]:
+    words = re.findall(r"[a-z0-9$%.]+", _norm(title).lower().replace("'s", ""))
+    return frozenset(w.strip(".") for w in words if w.strip(".") and w not in _STOP)
+
+
+def near_duplicate(title: str, seen: list[frozenset[str]], threshold: float = 0.8) -> bool:
+    """¿El titular es casi igual (Jaccard de palabras >= threshold) a uno ya visto?
+
+    Gratis y conservador: solo quita copias casi literales (mismo titular en dos medios o con
+    una palabra cambiada). Las redacciones distintas del mismo hecho las agrupa el LLM.
+    """
+    t = title_tokens(title)
+    if not t:
+        return False
+    return any(len(t & s) / len(t | s) >= threshold for s in seen if s)

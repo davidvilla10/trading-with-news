@@ -5,6 +5,8 @@ Uso:  python run_ingest.py               un ciclo (guarda y avisa por Telegram)
       python run_ingest.py --loop        repite cada ingest.poll_seconds (Ctrl+C para parar)
       python run_ingest.py --dry-run --llm             además clasifica con el LLM (gasta API)
       python run_ingest.py --dry-run --llm --no-cache  vuelve a clasificar aunque ya estén en caché
+      python run_ingest.py --dry-run --save-fixture data/eval/hoy.json   guarda los titulares
+          de Finnhub para compararlos luego con run_eval.py
       python run_ingest.py --dry-run --fixture F.json  usa noticias de Finnhub guardadas (sin red)
 
 - EDGAR: solo los formularios de ingest.forms (8-K, 6-K...).
@@ -35,6 +37,8 @@ def _arg_value(flag: str) -> str | None:
 
 
 fixture = _arg_value("--fixture")
+save_fixture = _arg_value("--save-fixture")   # solo en --dry-run
+saved: dict[str, list[dict]] = {}
 dry = "--dry-run" in sys.argv or fixture is not None   # con fixture nunca se guarda ni envía
 loop = "--loop" in sys.argv
 use_llm = "--llm" in sys.argv and dry                   # de momento el LLM solo en modo prueba
@@ -168,6 +172,8 @@ def run_finnhub(seed: bool) -> int:
             continue
         breaker.ok()
         if dry:
+            if save_fixture:
+                saved[ticker] = [fh.to_raw(it) for it in items]
             _print_dry(ticker, items, client)
             time.sleep(0.2)
             continue
@@ -203,6 +209,12 @@ def main():
     ne = run_edgar(seed_e)
     nf = run_finnhub(seed_f)
     _print_usage()
+    if dry and save_fixture and saved:
+        import json
+        from pathlib import Path
+        Path(save_fixture).parent.mkdir(parents=True, exist_ok=True)
+        Path(save_fixture).write_text(json.dumps(saved, ensure_ascii=False), encoding="utf-8")
+        print(f"Titulares guardados en {save_fixture} ({sum(map(len, saved.values()))})")
     if not dry:
         print(f"{datetime.now():%H:%M:%S} · nuevas: SEC {ne}, Finnhub {nf}")
     return ne + nf

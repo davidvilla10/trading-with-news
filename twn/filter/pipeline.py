@@ -7,25 +7,32 @@ from twn.filter.cache import LLMCache, groups_key, item_key
 from twn.filter.events import group_relevant
 from twn.filter.llm import (DEFAULT_EFFORT, DEFAULT_MODEL, ESCALATE_BELOW, Classification, LLMError,
                             Usage, classify, format_line)
-from twn.filter.prefilter import prefilter
+from twn.filter.prefilter import near_duplicate, prefilter, title_tokens
 
 
 def screen(items: list[dict], ticker: str) -> tuple[list[dict], Counter]:
-    """Aplica el prefiltro. Devuelve (los que pasan, recuento de motivos de descarte)."""
-    kept, dropped = [], Counter()
+    """Aplica el prefiltro y quita copias casi literales (gratis, antes de pagar el LLM).
+
+    Devuelve (los que pasan, recuento de motivos de descarte).
+    """
+    kept, dropped, seen = [], Counter(), []
     for it in items:
         v = prefilter(it["title"], it.get("summary", ""), ticker)
-        if v.keep:
-            kept.append(it)
-        else:
+        if not v.keep:
             dropped[v.reason] += 1
+        elif near_duplicate(it["title"], seen):
+            dropped["casi duplicado"] += 1
+        else:
+            kept.append(it)
+            seen.append(title_tokens(it["title"]))
     return kept, dropped
 
 
 def classify_cached(batch: list[dict], ticker: str, tickers: list[str], *, client,
                     model: str = DEFAULT_MODEL, effort: str = DEFAULT_EFFORT,
                     first_pass_model: str | None = None, cache: LLMCache | None = None,
-                    usage: Usage | None = None) -> tuple[dict[str, Classification], Counter, dict]:
+                    usage: Usage | None = None, summary_chars: int = 500,
+                    ) -> tuple[dict[str, Classification], Counter, dict]:
     """Clasifica solo lo que no está en caché.
 
     Con first_pass_model (p. ej. Haiku), una primera pasada barata clasifica todo lo nuevo y
@@ -35,6 +42,8 @@ def classify_cached(batch: list[dict], ticker: str, tickers: list[str], *, clien
     LLMError se propaga si falla la llamada principal.
     """
     chain = f"{first_pass_model}>{model}" if first_pass_model else model
+    if summary_chars != 500:
+        chain += f"|resumen={summary_chars}"
     keys = {it["id"]: item_key(ticker, it["title"], it.get("summary", ""), chain) for it in batch}
     res: dict[str, Classification] = {}
     origen = Counter()
@@ -52,7 +61,7 @@ def classify_cached(batch: list[dict], ticker: str, tickers: list[str], *, clien
     if first_pass_model:
         try:
             primera = classify(nuevos, ticker, tickers, client=client, model=first_pass_model,
-                               effort=effort, usage=usage)
+                               effort=effort, usage=usage, summary_chars=summary_chars)
         except LLMError:
             origen["primera pasada falló"] += 1   # se clasifica todo con el modelo final
     if primera is not None:
@@ -67,7 +76,7 @@ def classify_cached(batch: list[dict], ticker: str, tickers: list[str], *, clien
         subir = nuevos
     if subir:
         final = classify(subir, ticker, tickers, client=client, model=model, effort=effort,
-                         usage=usage)
+                         usage=usage, summary_chars=summary_chars)
         res.update(final)
         origen[model] += len(final)
     if cache:

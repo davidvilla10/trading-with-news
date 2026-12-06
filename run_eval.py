@@ -1,0 +1,55 @@
+"""Compara configuraciones del filtro LLM (calidad frente a coste) sobre titulares guardados.
+
+Uso:  python run_ingest.py --dry-run --save-fixture data/eval/hoy.json   (guarda los titulares)
+      python run_eval.py data/eval/hoy.json                               (todas las configuraciones)
+      python run_eval.py data/eval/hoy.json --configs opus,haiku          (solo algunas)
+
+Gasta API la primera vez que ve cada titular con cada configuración (unos 0,5 $ la de Opus).
+Repetirlo es gratis: los resultados quedan en data/eval/cache.db y el coste en data/eval/costs.json.
+No envía nada a Telegram ni toca la base de noticias. Necesita ANTHROPIC_API_KEY en .env.
+"""
+import argparse
+import json
+
+from twn.config import ROOT, load_env, load_settings
+from twn.filter.cache import LLMCache
+from twn.filter.evaluate import CONFIGS, load_fixture, report, run_config
+from twn.filter.llm import DEFAULT_EFFORT, make_client
+
+p = argparse.ArgumentParser()
+p.add_argument("fixture")
+p.add_argument("--configs", default=",".join(CONFIGS))
+args = p.parse_args()
+
+cfg, env = load_settings(), load_env()
+lcfg = cfg.get("llm", {})
+names = [n.strip() for n in args.configs.split(",") if n.strip()]
+unknown = [n for n in names if n not in CONFIGS]
+if unknown:
+    raise SystemExit(f"Configuraciones desconocidas: {unknown}. Hay: {list(CONFIGS)}")
+if not env.get("ANTHROPIC_API_KEY"):
+    raise SystemExit("Falta ANTHROPIC_API_KEY en .env")
+
+out = ROOT / "data" / "eval"
+out.mkdir(parents=True, exist_ok=True)
+cache = LLMCache(out / "cache.db")
+costs_path = out / "costs.json"
+costs = json.loads(costs_path.read_text(encoding="utf-8")) if costs_path.exists() else {}
+fx_key = str(args.fixture)
+
+news = load_fixture(args.fixture)
+client = make_client(env["ANTHROPIC_API_KEY"])
+runs = []
+for name in names:
+    run = run_config(CONFIGS[name], news, list(cfg["watchlist"]), client=client,
+                     effort=lcfg.get("effort", DEFAULT_EFFORT),
+                     min_confidence=lcfg.get("min_confidence", 0.6), cache=cache)
+    if run.usage.calls:   # primera vez con este conjunto: se guarda el coste real estimado
+        costs.setdefault(fx_key, {})[name] = run.usage.cost_usd()
+    runs.append(run)
+costs_path.write_text(json.dumps(costs, indent=1), encoding="utf-8")
+
+lines = report(runs, costs.get(fx_key, {}))
+(out / "report.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+print("\n".join(lines))
+print(f"\nInforme: {out / 'report.md'}")

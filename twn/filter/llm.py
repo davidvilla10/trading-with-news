@@ -122,11 +122,15 @@ def output_schema(tickers: list[str]) -> dict:
             "required": ["results"], "additionalProperties": False}
 
 
-def build_prompt(items: list[dict], ticker: str) -> str:
-    """items: [{id, title, summary, publisher}]. El resumen se recorta para contener el coste."""
-    payload = [{"id": it["id"], "titular": it["title"],
-                "resumen": (it.get("summary") or "")[:500],
-                "fuente": it.get("publisher") or ""} for it in items]
+def build_prompt(items: list[dict], ticker: str, summary_chars: int = 500) -> str:
+    """items: [{id, title, summary, publisher}]. El resumen se recorta (0 = sin resumen) por coste."""
+    payload = []
+    for it in items:
+        d = {"id": it["id"], "titular": it["title"]}
+        if summary_chars > 0:
+            d["resumen"] = (it.get("summary") or "")[:summary_chars]
+        d["fuente"] = it.get("publisher") or ""
+        payload.append(d)
     return (f"Empresa del feed: {ticker}\n"
             f"Titulares (JSON):\n{json.dumps(payload, ensure_ascii=False)}")
 
@@ -164,7 +168,8 @@ def make_client(api_key: str | None = None):
 
 def classify(items: list[dict], ticker: str, tickers: list[str], *, client,
              model: str = DEFAULT_MODEL, effort: str = DEFAULT_EFFORT,
-             batch_size: int = 50, usage: Usage | None = None) -> dict[str, Classification]:
+             batch_size: int = 50, usage: Usage | None = None,
+             summary_chars: int = 500) -> dict[str, Classification]:
     """Clasifica en lotes. Devuelve {id: Classification}; los ids sin resultado válido no aparecen.
 
     Lotes grandes (50) para que los duplicados de un mismo evento caigan en la misma llamada.
@@ -173,13 +178,13 @@ def classify(items: list[dict], ticker: str, tickers: list[str], *, client,
     for i in range(0, len(items), batch_size):
         lote = items[i:i + batch_size]
         out.update(_classify_batch(lote, ticker, tickers, client=client, model=model, effort=effort,
-                                   usage=usage))
+                                   usage=usage, summary_chars=summary_chars))
     return out
 
 
-def _classify_batch(items, ticker, tickers, *, client, model, effort, usage=None):
+def _classify_batch(items, ticker, tickers, *, client, model, effort, usage=None, summary_chars=500):
     text = call_json(client, model=model, effort=effort, system=SYSTEM,
-                     prompt=build_prompt(items, ticker), schema=output_schema(tickers), usage=usage)
+                     prompt=build_prompt(items, ticker, summary_chars), schema=output_schema(tickers), usage=usage)
     return parse_results(text, [it["id"] for it in items], tickers)
 
 
