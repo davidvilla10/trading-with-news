@@ -1,0 +1,33 @@
+# Configuración de trading-with-news. Todo ajustable aquí.
+risk:
+  max_drawdown: 0.20        # freno general: -20% desde el máximo (sin contar aportaciones)
+  max_position_pct: 0.20    # tope por posición (20% de la cartera)
+  suggested_stop_pct: 0.05  # stop sugerido (solo orientativo)
+alerts:
+  late_after_seconds: 300   # >5 min: el urgente baja a relevante
+  max_urgent_per_day: 10
+  min_move_pct: 1.0         # movimiento mínimo (abs %) para urgente
+  min_n_reliable: 20        # N histórico mínimo para no marcar "poco fiable"
+  urgent_event_types: [acuerdo, gobierno, regulacion]
+schedule:
+  timezone: Europe/Madrid
+  market_open: "15:30"
+  market_close: "22:00"
+  digest_times: ["15:00", "22:00"]
+# CIK: verificar en sec.gov antes de usar. TSM y ASML presentan 6-K/20-F.
+watchlist:
+  NVDA: {cik: 1045810}
+  AMD:  {cik: 2488}
+  AVGO: {cik: 1730168}
+  TSM:  {cik: 1046179}
+  ASML: {cik: 937966}
+  INTC: {cik: 50863}
+  MU:   {cik: 723125}
+  QCOM: {cik: 804328}
+  MSFT: {cik: 789019}
+  GOOGL: {cik: 1652044}
+  META: {cik: 1326801}
+  AMZN: {cik: 1018724}
+  AAPL: {cik: 320193}
+  TSLA: {cik: 1318605}
+  PLTR: {cik: 1321655}

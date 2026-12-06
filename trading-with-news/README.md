@@ -1,0 +1,33 @@
+# trading-with-news
+
+Filtro de noticias con alertas por Telegram. La decisión de operar es siempre tuya.
+Diseño completo: documento "trading-with-news: diseño v1" (Claude Docs).
+
+## Estado
+- ✅ Fase 0: estructura, config YAML, SQLite, reglas de riesgo, prioridad, formato, envío Telegram.
+- 🟡 Fase 1: ingesta SEC EDGAR escrita y probada con datos de ejemplo. **Falta probarla con red real.**
+- ⬜ Fase 2: clasificador LLM + precios intradía (modo sombra).
+- ⬜ Fases 3-6: evaluador, operar en pequeño, servidor, IBKR.
+
+## Puesta en marcha (Windows)
+    conda create -n twn python=3.12 -y && conda activate twn
+    pip install -r requirements.txt
+    copy .env.example .env      # rellena token, chat id y SEC_USER_AGENT
+    pytest -q                   # debe dar 20 passed
+    python send_test.py         # mensaje de prueba a Telegram
+    python run_ingest.py --dry-run
+
+## Crear el bot
+1. En Telegram, habla con @BotFather, /newbot, copia el token a `.env`.
+2. Escribe cualquier mensaje a tu bot, abre
+   `https://api.telegram.org/bot<TOKEN>/getUpdates` y copia `chat.id` a `.env`.
+
+## Reglas clave (config/settings.yaml)
+Freno del 20% sobre el máximo (sin contar aportaciones), tope 20% por posición,
+urgente solo con mercado abierto, noticia nueva y edad <= 5 min, máx. 10 urgentes/día.
+Cortos y apalancamiento bloqueados.
+
+## Cautelas
+- Verifica los CIK de `settings.yaml` en sec.gov.
+- El horario no conoce festivos de EE. UU. (TODO).
+- Nunca subas `.env` a Git.
