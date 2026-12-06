@@ -112,7 +112,12 @@ def _llm_client():
     if needs_claude and not env.get("ANTHROPIC_API_KEY"):
         print("Sin ANTHROPIC_API_KEY en .env: se muestra solo el prefiltro")
         return None
-    return make_client(env.get("ANTHROPIC_API_KEY"), ollama_host=lcfg.get("ollama_host"))
+    from twn.filter.guard import GuardedClient
+    # Freno: sin crédito o con el tope diario gastado, el ciclo sigue solo con el prefiltro.
+    return GuardedClient(make_client(env.get("ANTHROPIC_API_KEY"), ollama_host=lcfg.get("ollama_host")),
+                         max_usd_per_day=lcfg.get("max_usd_per_day"),
+                         state_path=ROOT / lcfg.get("spend_path", "data/llm_spend.json"),
+                         pause_hours=lcfg.get("pause_hours_on_billing_error", 1.0))
 
 
 def _print_dry(ticker: str, items: list[dict], client) -> None:

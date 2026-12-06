@@ -9,3 +9,4 @@ __pycache__/
 data/backtest/
 data/shadow/
 data/eval/
+data/llm_spend.json

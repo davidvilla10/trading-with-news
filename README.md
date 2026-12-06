@@ -50,6 +50,10 @@ Diseño completo: documento "trading-with-news: diseño v1" (Claude Docs).
        ollama pull qwen3:8b
        python run_eval.py data/eval/hoy.json --configs opus,haiku,ollama:qwen3:8b,ollama:gemma3:4b --per-day 160
    La columna `s/titular` da la latencia en CPU.
+6. **Freno de gasto** (`twn/filter/guard.py`): si Claude responde que no queda crédito o que la
+   clave no vale, el ciclo avisa una vez, sigue solo con el prefiltro y no vuelve a llamar a Claude
+   en `llm.pause_hours_on_billing_error` horas. Con `llm.max_usd_per_day` (gasto estimado del día,
+   UTC) pasa lo mismo hasta el día siguiente. El gasto se guarda en `data/llm_spend.json`.
 
 ## Backtest: reacción del precio a las 8-K/6-K
     python run_backtest.py            # último año (--days N para más); descarga SEC + precios diarios (Yahoo) y cachea en data/backtest/

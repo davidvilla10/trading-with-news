@@ -243,6 +243,8 @@ def call_json(client, *, model: str, effort: str, system: str, prompt: str, sche
             output_config={"effort": effort, "format": {"type": "json_schema", "schema": schema}},
             **extra,
         )
+    except LLMError:
+        raise   # p. ej. LLMUnavailable del freno de gasto: se propaga tal cual
     except Exception as e:  # errores de red o de la API: mensaje corto, sin cabeceras
         raise LLMError(f"{type(e).__name__}: {str(e)[:200]}") from None
     if usage is not None and getattr(resp, "usage", None) is not None:
