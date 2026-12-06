@@ -9,11 +9,13 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
+import re
+
 from twn.market_hours import MADRID_TZ
-from twn.shadow import HEADER, shadow_text
+from twn.telegram_format import TEST_HEADER, format_alert_html
 
 MAX_SEND = 5   # tope duro del ensayo, aunque se pida más
-FOOTER = "Ensayo: este aviso no se ha enviado en vivo; es una copia de prueba del modo sombra."
+FOOTER = "<i>Ensayo: copia de prueba del modo sombra, no es un aviso en vivo.</i>"
 
 
 def pick_recent(records: list[dict], n: int, day: date | None = None) -> list[dict]:
@@ -26,9 +28,16 @@ def pick_recent(records: list[dict], n: int, day: date | None = None) -> list[di
 
 
 def trial_text(rec: dict, min_n: int) -> str:
-    texto = shadow_text(rec, min_n)
-    assert texto.startswith(HEADER)   # siempre marcado como PRUEBA
+    """Aviso en HTML de Telegram, siempre marcado como PRUEBA."""
+    texto = format_alert_html(rec, min_n, test=True)
+    assert texto.startswith(TEST_HEADER)
     return f"{texto}\n{FOOTER}"
+
+
+def plain(html_text: str) -> str:
+    """Versión sin etiquetas para verla en la consola (--print)."""
+    from html import unescape
+    return unescape(re.sub(r"<[^>]+>", "", html_text))
 
 
 def send_sample(records: list[dict], *, n: int, token: str, chat_id: str, min_n: int,
@@ -39,7 +48,7 @@ def send_sample(records: list[dict], *, n: int, token: str, chat_id: str, min_n:
     enviados = 0
     for rec in pick_recent(records, n, day):
         try:
-            send_fn(token, chat_id, trial_text(rec, min_n), silent=True)
+            send_fn(token, chat_id, trial_text(rec, min_n), silent=True, parse_mode="HTML")
             enviados += 1
             out(f"[{rec['ticker']}] enviado: {rec['title'][:70]}")
         except Exception as e:

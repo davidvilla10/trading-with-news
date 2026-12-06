@@ -33,13 +33,14 @@ def record_key(ticker: str, source: str, title: str) -> str:
 
 def make_record(*, ticker: str, source: str, title: str, published_at: str | None,
                 direction: str, confidence: float | None, event_type: str | None,
-                reason: str, snap: Snapshot, rng: dict, created_utc: datetime) -> dict:
+                reason: str, snap: Snapshot, rng: dict, created_utc: datetime,
+                url: str | None = None) -> dict:
     return {
         "key": record_key(ticker, source, title), "created_utc": created_utc.isoformat(),
         "ticker": ticker, "source": source, "title": title, "published_at": published_at,
         "direction": direction, "confidence": confidence, "event_type": event_type,
         "reason": reason, "price_time_utc": snap.price_time_utc.isoformat(),
-        "ref_day": snap.ref_day, "range": rng,
+        "ref_day": snap.ref_day, "range": rng, "url": url,
     }
 
 
@@ -245,7 +246,8 @@ class ShadowRunner:
 
     def handle(self, *, ticker: str, source: str, title: str, published_at: str | None,
                direction: str, group: str | None, confidence: float | None = None,
-               event_type: str | None = None, reason: str = "") -> dict | None:
+               event_type: str | None = None, reason: str = "",
+               url: str | None = None) -> dict | None:
         """Aviso sombra para una noticia ya clasificada. None si ya estaba, es vieja o no hay precio."""
         if self.log.seen(record_key(ticker, source, title)):
             return None
@@ -269,7 +271,7 @@ class ShadowRunner:
                             event_type=event_type, confidence=confidence)
         rec = make_record(ticker=ticker, source=source, title=title, published_at=published_at,
                           direction=direction, confidence=confidence, event_type=event_type,
-                          reason=reason, snap=snap, rng=rng, created_utc=now)
+                          reason=reason, snap=snap, rng=rng, created_utc=now, url=url)
         self.log.append(rec)
         self.out(shadow_text(rec, self.min_n))
         return rec

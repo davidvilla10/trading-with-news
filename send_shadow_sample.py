@@ -14,7 +14,7 @@ from datetime import datetime
 from twn.config import ROOT, load_env, load_settings
 from twn.market_hours import MADRID_TZ
 from twn.shadow import ShadowLog
-from twn.shadow_send import MAX_SEND, pick_recent, send_sample, trial_text
+from twn.shadow_send import MAX_SEND, pick_recent, plain, send_sample, trial_text
 from twn.telegram_bot import send_message
 
 p = argparse.ArgumentParser()
@@ -34,7 +34,7 @@ if not pick_recent(records, args.last, day):
                      "o usa --all-days")
 if args.solo_imprimir:
     for r in pick_recent(records, args.last, day):
-        print(trial_text(r, min_n), end="\n\n")
+        print(plain(trial_text(r, min_n)), end="\n\n")
 else:
     env = load_env()
     n = send_sample(records, n=args.last, token=env.get("TELEGRAM_BOT_TOKEN"),

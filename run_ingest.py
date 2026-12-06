@@ -98,7 +98,7 @@ def _on_llm_event(ticker: str):
         _shadow(ticker=ticker, source=f"Finnhub {it.get('publisher') or ''}".strip(),
                 title=it["title"], published_at=it.get("published_at"), direction=c.direction,
                 group=group_for(event_type=c.event_type, title=it["title"]), confidence=c.confidence,
-                event_type=c.event_type, reason=c.reason)
+                event_type=c.event_type, reason=c.reason, url=it.get("url"))
     return cb
 
 
@@ -193,7 +193,7 @@ def run_edgar(seed: bool) -> int:
                             title=f"{it['form']} {','.join(it['items'])} {labels} {it['published_at']}".strip(),
                             published_at=it["published_at"], direction="neutral",
                             group=group_for(form=it["form"], items=it["items"]),
-                            event_type=labels or None)
+                            event_type=labels or None, url=it.get("url"))
                 continue
             nid = insert_news(conn, source="edgar", external_id=it["external_id"], ticker=ticker,
                               title=it["title"], url=it["url"], published_at=it["published_at"],
