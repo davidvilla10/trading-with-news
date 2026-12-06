@@ -108,9 +108,10 @@ def test_timing_at():
 
 # ---- evaluación ------------------------------------------------------------------------
 
-def rec_con(direction="positive", stop=96.9, action="zona_compra"):
-    return {"key": "k", "ticker": "NVDA", "direction": direction, "created_utc": NOW.isoformat(),
-            "range": {"price": 102.0, "action": action, "typical_low": 93.0,
+def rec_con(direction="positive", stop=96.9, action="zona_compra", created=NOW, ref_day="2026-12-04"):
+    return {"key": "k", "ticker": "NVDA", "direction": direction, "created_utc": created.isoformat(),
+            "ref_day": ref_day,
+            "range": {"price": 102.0, "ref_close": 100.0, "action": action, "typical_low": 93.0,
                       "typical_high": 107.0, "stop": stop}}
 
 
@@ -124,30 +125,66 @@ def bars(closes, start=date(2026, 12, 4)):
     return out
 
 
+def bench(closes, start=date(2026, 12, 4)):
+    return {b.day: b for b in bars(closes, start)}
+
+
+FLAT = bench([400.0] * 10)
+
+
 def test_evaluacion_sin_look_ahead_y_acierto():
     # 4-dic (viernes) cierra antes del aviso: no cuenta. d0 = 7-dic, d1 = 8-dic.
-    ev_ = evaluate_record(rec_con(), bars([90.0, 104.0, 105.0]))
+    ev_ = evaluate_record(rec_con(), bars([100.0, 104.0, 105.0]), FLAT)
     assert ev_["d0_day"] == "2026-12-07"
     assert ev_["ret_d1"] == pytest.approx(105 / 102 - 1)
+    # Aviso con mercado abierto: la acción se mide desde el cierre de referencia (100)
+    assert ev_["abn_d1"] == pytest.approx(0.05)
     assert ev_["acierta"] is True and ev_["en_rango"] is True and ev_["stop_tocado"] is False
 
 
+def test_rally_de_mercado_no_cuenta_como_acierto():
+    """La acción sube un 3%, pero el índice sube un 5% (rally de diciembre): es un fallo."""
+    rally = bench([400.0, 410.0, 420.0])
+    ev_ = evaluate_record(rec_con(), bars([100.0, 102.0, 103.0]), rally)
+    assert ev_["ret_d1"] > 0 and ev_["bench_d1"] == pytest.approx(0.05)
+    assert ev_["abn_d1"] == pytest.approx(0.03 - 0.05)
+    assert ev_["acierta"] is False
+
+
+def test_aviso_fuera_de_mercado_se_mide_desde_su_precio():
+    sabado = datetime(2026, 12, 5, 15, 0, tzinfo=UTC)
+    ev_ = evaluate_record(rec_con(created=sabado), bars([100.0, 102.0, 107.1]), FLAT)
+    assert ev_["abn_d1"] == pytest.approx(107.1 / 102 - 1)
+
+
+def test_sin_indice_no_hay_acierto():
+    ev_ = evaluate_record(rec_con(), bars([100.0, 104.0, 105.0]))
+    assert ev_["abn_d1"] is None and ev_["acierta"] is None
+    assert any("Sin datos de QQQ" in l for l in summarize_evaluations([ev_], 0, 20))
+
+
 def test_evaluacion_pendiente_y_stop():
-    assert evaluate_record(rec_con(), bars([90.0, 104.0])) is None
-    ev_ = evaluate_record(rec_con(), bars([100.0, 99.0, 95.0, 101.0]))
+    assert evaluate_record(rec_con(), bars([90.0, 104.0]), FLAT) is None
+    ev_ = evaluate_record(rec_con(), bars([100.0, 99.0, 95.0, 101.0]), FLAT)
     assert ev_["acierta"] is False and ev_["stop_tocado"] is True
 
 
 def test_evaluacion_neutral_y_sin_stop():
-    ev_ = evaluate_record(rec_con("neutral", stop=None, action="info"), bars([100.0, 101.0, 108.0]))
+    ev_ = evaluate_record(rec_con("neutral", stop=None, action="info"), bars([100.0, 101.0, 108.0]), FLAT)
     assert ev_["acierta"] is None and ev_["stop_tocado"] is None and ev_["en_rango"] is False
 
 
-def test_resumen_muestra_n_y_poco_fiable():
-    ev_ = evaluate_record(rec_con(), bars([90.0, 104.0, 105.0]))
-    lines = summarize_evaluations([ev_], pending=2, min_n=20)
-    assert "N=1 (poco fiable)" in lines[0] and "pendientes de cierre: 2" in lines[0]
-    assert "100%" in lines[1]
+def test_resumen_muestra_n_poco_fiable_y_diciembre_aparte():
+    dic = evaluate_record(rec_con(), bars([100.0, 104.0, 105.0]), FLAT)
+    nov_t = datetime(2026, 11, 16, 18, 0, tzinfo=UTC)
+    nov = evaluate_record(rec_con(created=nov_t, ref_day="2026-11-13"),
+                          bars([100.0, 99.0, 98.0], start=date(2026, 11, 13)),
+                          bench([400.0] * 3, start=date(2026, 11, 13)))
+    lines = summarize_evaluations([dic, nov], pending=2, min_n=20)
+    txt = "\n".join(lines)
+    assert "N=2 (poco fiable)" in lines[0] and "pendientes de cierre: 2" in lines[0]
+    assert "Diciembre (rally de fin de año" in txt and "Resto del año: N=1 (poco fiable)" in txt
+    assert "frente a QQQ" in txt
 
 
 def test_record_key_normaliza():

@@ -13,7 +13,7 @@ Diseño completo: documento "trading-with-news: diseño v1" (Claude Docs).
     conda create -n twn python=3.12 -y && conda activate twn
     pip install -r requirements.txt
     copy .env.example .env      # rellena token, chat id, SEC_USER_AGENT y FINNHUB_API_KEY
-    pytest -q                   # debe dar 172 passed
+    pytest -q                   # debe dar 175 passed
     python send_test.py         # mensaje de prueba a Telegram
     python run_ingest.py --dry-run
     python diag_finnhub.py      # si Finnhub no responde: dónde se corta (no muestra la clave)
@@ -74,7 +74,9 @@ rentabilidad anormal frente a QQQ en gap, d0, d1 y d5, y train/test cronológico
   Sin `data/backtest/events.csv` usa solo la volatilidad y lo marca poco fiable.
 - **Modo sombra** (`twn/shadow.py`): imprime el aviso marcado como 🧪 PRUEBA y lo guarda en
   `data/shadow/alerts.jsonl` (fuera de Git), una vez por titular y solo si tiene menos de 24 h.
-  `run_shadow.py` mide d0/d1 frente al precio del aviso, acierto de dirección, si cerró dentro
+  `run_shadow.py` mide d0/d1 frente al precio del aviso y la rentabilidad **anormal frente a QQQ**
+  (el acierto de dirección se mide con ella, para que una subida general como el rally de
+  diciembre no cuente como acierto; diciembre sale aparte), si cerró dentro
   del rango típico y si tocó el stop (con cierres diarios), siempre con N.
 
 ## Crear el bot
