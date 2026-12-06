@@ -49,6 +49,14 @@ def parse_news(json_text: str) -> list[dict]:
     return out
 
 
+def to_raw(item: dict) -> dict:
+    """Inversa de parse_news para guardar titulares como fixture (formato de la API)."""
+    ts = (int(datetime.fromisoformat(item["published_at"]).timestamp())
+          if item.get("published_at") else 0)
+    return {"id": item["external_id"], "headline": item["title"], "summary": item.get("summary", ""),
+            "url": item.get("url"), "source": item.get("publisher"), "datetime": ts}
+
+
 def keyword_hits(text: str, keywords: list[str]) -> list[str]:
     """Palabras clave presentes como palabra completa (admite plural/-ed/-ing). Insensible a mayúsculas."""
     hits = []

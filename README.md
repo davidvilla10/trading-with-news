@@ -13,7 +13,7 @@ Diseño completo: documento "trading-with-news: diseño v1" (Claude Docs).
     conda create -n twn python=3.12 -y && conda activate twn
     pip install -r requirements.txt
     copy .env.example .env      # rellena token, chat id, SEC_USER_AGENT y FINNHUB_API_KEY
-    pytest -q                   # debe dar 148 passed
+    pytest -q                   # debe dar 153 passed
     python send_test.py         # mensaje de prueba a Telegram
     python run_ingest.py --dry-run
     python diag_finnhub.py      # si Finnhub no responde: dónde se corta (no muestra la clave)
@@ -31,6 +31,12 @@ Diseño completo: documento "trading-with-news: diseño v1" (Claude Docs).
 3. **Ahorro:** una primera pasada con Haiku (`llm.first_pass_model`) clasifica todo lo nuevo y
    solo lo que puede importar pasa al modelo final. Lo ya clasificado se guarda en
    `data/llm_cache.db` (fuera de Git) y no se vuelve a pagar; `--no-cache` lo ignora.
+   Antes del LLM se quitan gratis las copias casi literales del mismo titular.
+4. **Medir calidad frente a coste** sobre los mismos titulares:
+       python run_ingest.py --dry-run --save-fixture data/eval/hoy.json
+       python run_eval.py data/eval/hoy.json      # opus, haiku_opus, haiku, haiku_titulos
+   Toma Opus como referencia y da precisión, cobertura, acuerdo en la dirección y coste de cada
+   configuración, con la lista de titulares que gana o pierde. Repetirlo es gratis (caché).
    Necesita `ANTHROPIC_API_KEY` en `.env` (o `ant auth login`). Modelo y esfuerzo en la sección
    `llm` de `settings.yaml`. Por ahora solo actúa en `--dry-run`; a Telegram va lo que pasa el
    prefiltro y tiene palabras clave.
