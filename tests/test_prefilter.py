@@ -85,3 +85,21 @@ def test_first_mentioned():
     from twn.filter.prefilter import first_mentioned
     assert first_mentioned("Microsoft and Nvidia sign deal") == "MSFT"
     assert first_mentioned("Nothing here") is None
+
+
+def test_near_duplicate_only_catches_near_copies():
+    from twn.filter.prefilter import near_duplicate, title_tokens
+    seen = [title_tokens("Nvidia Delays 10-Q Filing, Cites Material Weakness")]
+    assert near_duplicate("Nvidia delays its 10-Q filing, cites material weakness", seen)
+    assert not near_duplicate("Nvidia's Q-10 Report Is Late. Here's What You Need to Know.", seen)
+    assert not near_duplicate("", seen)
+
+
+def test_screen_counts_near_duplicates():
+    from twn.filter.pipeline import screen
+    items = [{"title": "Nvidia delays 10-Q filing", "summary": ""},
+             {"title": "Nvidia Delays 10-Q Filing", "summary": ""},
+             {"title": "Nvidia wins Pentagon contract", "summary": ""}]
+    kept, dropped = screen(items, "NVDA")
+    assert [k["title"] for k in kept] == ["Nvidia delays 10-Q filing", "Nvidia wins Pentagon contract"]
+    assert dropped["casi duplicado"] == 1
