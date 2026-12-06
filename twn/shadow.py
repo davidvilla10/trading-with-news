@@ -90,13 +90,25 @@ class ShadowLog:
         return True
 
 
-def evaluate_record(rec: dict, bars: list[Bar]) -> dict | None:
+BENCH = "QQQ"   # índice de referencia, el mismo que el backtest
+
+
+def evaluate_record(rec: dict, bars: list[Bar], bench: dict | None = None) -> dict | None:
     """Qué pasó tras el aviso, con cierres diarios. None si aún no ha cerrado d1.
 
-    d0 = primera sesión que cierra después del aviso; d1 la siguiente. Rentabilidades frente
-    al precio del aviso. `acierta` compara el signo de d1 con la dirección (None si neutral).
-    `en_rango` = el cierre de d1 queda dentro del rango típico. `stop_tocado` = algún cierre
-    hasta d5 por debajo del stop (solo con zona de compra; con cierres, no mínimos intradía).
+    d0 = primera sesión que cierra después del aviso; d1 la siguiente (sin look-ahead: nada
+    anterior al aviso cuenta como resultado).
+    - ret_d0/ret_d1: rentabilidad bruta frente al precio del aviso.
+    - abn_d0/abn_d1: rentabilidad **anormal** = acción − índice (QQQ) en la misma ventana. Así
+      una subida general del mercado (p. ej. el rally de diciembre) no cuenta como acierto.
+      La ventana empieza en el cierre de referencia (`ref_day`) para el índice; para la acción,
+      en el precio del aviso si llegó con el mercado cerrado, o en el cierre de referencia si
+      llegó con el mercado abierto (con datos diarios no se sabe dónde estaba el índice a esa
+      hora, así que se mide igual para los dos).
+    - acierta: signo de abn_d1 frente a la dirección (None si neutral o sin datos del índice).
+    - en_rango: el cierre de d1 queda dentro del rango típico.
+    - stop_tocado: algún cierre hasta d5 por debajo del stop (con cierres, no mínimos intradía).
+    `bench`: barras del índice por fecha (date -> Bar).
     """
     t = datetime.fromisoformat(rec["created_utc"])
     after = [b for b in bars if b.close_utc > t]
@@ -106,17 +118,33 @@ def evaluate_record(rec: dict, bars: list[Bar]) -> dict | None:
     p = rng["price"]
     d0, d1 = after[0], after[1]
     r0, r1 = d0.close / p - 1, d1.close / p - 1
+
+    abn0 = abn1 = bench_d1 = None
+    ref_day = rec.get("ref_day")
+    if bench and ref_day:
+        from datetime import date as _date
+        b_ref = bench.get(_date.fromisoformat(ref_day))
+        b0, b1 = bench.get(d0.day), bench.get(d1.day)
+        if b_ref and b0 and b1:
+            start = rng["ref_close"] if timing_at(t) == "intra" else p
+            bench_d1 = b1.close / b_ref.close - 1
+            abn0 = (d0.close / start - 1) - (b0.close / b_ref.close - 1)
+            abn1 = (d1.close / start - 1) - bench_d1
+
     acierta = None
-    if rec["direction"] == "positive":
-        acierta = r1 > 0
-    elif rec["direction"] == "negative":
-        acierta = r1 < 0
+    if abn1 is not None:
+        if rec["direction"] == "positive":
+            acierta = abn1 > 0
+        elif rec["direction"] == "negative":
+            acierta = abn1 < 0
     en_rango = rng["typical_low"] <= d1.close <= rng["typical_high"]
     stop_tocado = None
     if rng.get("stop") is not None:
         stop_tocado = any(b.close <= rng["stop"] for b in after[:EVAL_HORIZON + 1])
     return {"key": rec["key"], "ticker": rec["ticker"], "direction": rec["direction"],
-            "action": rng["action"], "d0_day": d0.day.isoformat(), "ret_d0": r0, "ret_d1": r1,
+            "action": rng["action"], "created_utc": rec["created_utc"],
+            "d0_day": d0.day.isoformat(), "ret_d0": r0, "ret_d1": r1,
+            "abn_d0": abn0, "abn_d1": abn1, "bench_d1": bench_d1,
             "acierta": acierta, "en_rango": en_rango, "stop_tocado": stop_tocado}
 
 
@@ -124,21 +152,55 @@ def _share(xs: list[bool]) -> str:
     return f"{sum(xs) / len(xs) * 100:.0f}%" if xs else "—"
 
 
-def summarize_evaluations(results: list[dict], pending: int, min_n: int) -> list[str]:
-    """Resumen legible. Siempre con N; con N < min_n, 'poco fiable'."""
+def _mean_pct(xs: list[float]) -> str:
+    return f"{sum(xs) / len(xs) * 100:+.2f}%".replace(".", ",") if xs else "—"
+
+
+def _block(nombre: str, results: list[dict], min_n: int) -> list[str]:
     n = len(results)
     marca = "" if n >= min_n else " (poco fiable)"
     dirigidos = [r["acierta"] for r in results if r["acierta"] is not None]
-    en_rango = [r["en_rango"] for r in results]
+    abn = [r["abn_d1"] for r in results if r["abn_d1"] is not None
+           and r["direction"] in ("positive", "negative")]
+    # anormal "a favor": positivo si se movió en la dirección del aviso
+    favor = [r["abn_d1"] if r["direction"] == "positive" else -r["abn_d1"]
+             for r in results if r["abn_d1"] is not None and r["direction"] in ("positive", "negative")]
+    mercado = [r["bench_d1"] for r in results if r.get("bench_d1") is not None]
     stops = [r["stop_tocado"] for r in results if r["stop_tocado"] is not None]
-    lines = [f"Avisos sombra evaluados: N={n}{marca} · pendientes de cierre: {pending}",
-             f"Dirección acertada a d1: {_share(dirigidos)} (N={len(dirigidos)})",
-             f"Cierre de d1 dentro del rango típico: {_share(en_rango)} (N={len(en_rango)})",
-             f"Stop tocado en 5 sesiones (con cierres): {_share(stops)} (N={len(stops)})"]
+    return [f"{nombre}: N={n}{marca}",
+            f"  Dirección acertada a d1 frente a {BENCH}: {_share(dirigidos)} (N={len(dirigidos)})",
+            f"  Anormal d1 a favor del aviso, media: {_mean_pct(favor)} (N={len(abn)})",
+            f"  {BENCH} en la misma ventana, media: {_mean_pct(mercado)} (lo que se habría ganado sin la noticia)",
+            f"  Cierre de d1 dentro del rango típico: {_share([r['en_rango'] for r in results])}",
+            f"  Stop tocado en 5 sesiones (con cierres): {_share(stops)} (N={len(stops)})"]
+
+
+def is_december(r: dict) -> bool:
+    return datetime.fromisoformat(r["created_utc"]).astimezone(NY_TZ).month == 12
+
+
+def summarize_evaluations(results: list[dict], pending: int, min_n: int) -> list[str]:
+    """Resumen legible. Aciertos medidos frente al índice; diciembre aparte (rally de fin de año).
+
+    Siempre con N; con N < min_n, 'poco fiable'.
+    """
+    dic = [r for r in results if is_december(r)]
+    resto = [r for r in results if not is_december(r)]
+    lines = [f"Avisos sombra evaluados: N={len(results)}"
+             f"{'' if len(results) >= min_n else ' (poco fiable)'} · pendientes de cierre: {pending}"]
+    lines += _block("Todos", results, min_n)
+    if dic:
+        lines += _block("Diciembre (rally de fin de año: el mercado suele subir)", dic, min_n)
+    if resto:
+        lines += _block("Resto del año", resto, min_n)
+    sin_indice = sum(r["abn_d1"] is None for r in results)
+    if sin_indice:
+        lines.append(f"Sin datos de {BENCH} para {sin_indice} avisos: no cuentan como acierto ni fallo.")
     for r in results:
         ok = {True: "✓", False: "✗", None: "·"}[r["acierta"]]
+        anormal = (f", anormal d1 {r['abn_d1'] * 100:+.1f}%" if r["abn_d1"] is not None else "")
         lines.append(f"  {ok} {r['ticker']} {r['d0_day']} {ARROW.get(r['direction'], '')} "
-                     f"{r['action']}: d0 {r['ret_d0'] * 100:+.1f}%, d1 {r['ret_d1'] * 100:+.1f}%")
+                     f"{r['action']}: d0 {r['ret_d0'] * 100:+.1f}%, d1 {r['ret_d1'] * 100:+.1f}%{anormal}")
     return lines
 
 
