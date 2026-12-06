@@ -97,7 +97,7 @@ def _on_llm_event(ticker: str):
             return
         _shadow(ticker=ticker, source=f"Finnhub {it.get('publisher') or ''}".strip(),
                 title=it["title"], published_at=it.get("published_at"), direction=c.direction,
-                group=group_for(event_type=c.event_type), confidence=c.confidence,
+                group=group_for(event_type=c.event_type, title=it["title"]), confidence=c.confidence,
                 event_type=c.event_type, reason=c.reason)
     return cb
 

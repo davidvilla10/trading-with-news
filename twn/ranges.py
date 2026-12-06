@@ -18,6 +18,7 @@ Salidas (todo es orientativo; la decisión es del usuario):
 from __future__ import annotations
 
 import csv
+import re
 import statistics
 from dataclasses import dataclass
 from datetime import datetime
@@ -27,22 +28,30 @@ from twn.backtest.reaction import event_groups, percentile
 from twn.prices import Snapshot
 
 # Tipo de evento del clasificador -> item de 8-K cuya reacción histórica sirve de referencia.
-# Es una aproximación (un titular no es una presentación a la SEC) y se indica en el aviso.
+# Solo donde el item cuenta el mismo tipo de hecho. Para gobierno, regulación, demandas y "otro"
+# no hay un item equivalente (el 8.01 mezcla de todo y casi no mueve), así que se usa la
+# volatilidad del propio valor escalada por cuánto mueven las noticias (ver ratio_stats).
 EVENT_TYPE_TO_ITEM = {
     "resultados": "2.02",
     "acuerdo": "1.01",
     "directivos": "5.02",
-    "demanda": "8.01",
-    "regulacion": "8.01",
-    "gobierno": "8.01",
-    "otro": "8.01",
 }
+# "resultados" del clasificador solo se trata como el 2.02 si el titular habla de resultados
+# trimestrales o previsiones; ventas, entregas o matriculaciones no son un 8-K de resultados.
+EARNINGS_RE = re.compile(
+    r"\b(earnings|quarterly results|q[1-4]\b|quarter|fiscal|eps|per share|revenue|guidance|"
+    r"outlook|forecast|beats?|miss(es|ed)?|resultados|trimestr|beneficio)", re.I)
+# Si no hay histórico de noticias, cuánto más se mueve un día con noticia que uno normal.
+DEFAULT_NEWS_RATIO = 2.0
 
 # Anchura de las zonas en fracciones de la volatilidad diaria (mediana de |rent. diaria|).
-BUY_BELOW_VOL = 0.5     # la zona de compra baja medio día normal por debajo del precio
-BUY_ABOVE_VOL = 0.25    # y sube un cuarto por encima
-REDUCE_BELOW_VOL = 0.25
-REDUCE_ABOVE_VOL = 0.5
+# Zonas en fracciones de la reacción típica del evento (más ancha cuanto más mueve ese tipo
+# de noticia), con un mínimo de la volatilidad diaria del valor.
+BUY_BELOW = 0.25        # la zona de compra baja un cuarto de la reacción típica
+BUY_ABOVE = 0.125       # y sube un octavo (sin pasar del "no perseguir")
+REDUCE_BELOW = 0.125
+REDUCE_ABOVE = 0.25
+MIN_BAND_VOL = 0.5      # la media zona nunca es menor que medio día normal
 STOP_NOISE_X = 1.5      # aviso si el stop está a menos de 1,5 días normales
 
 
@@ -64,19 +73,53 @@ def load_events(path: str | Path) -> list[dict]:
             if not r.get("abn_d0"):
                 continue
             items = [i for i in (r.get("items") or "").split(",") if i]
+            ratio = r.get("ratio")
             out.append({"t_utc": datetime.fromisoformat(r["t_utc"]), "ticker": r["ticker"],
                         "timing": r["timing"], "abn_d0": float(r["abn_d0"]),
+                        "ratio": float(ratio) if ratio else None,
                         "groups": event_groups(r["form"], items)})
     return out
 
 
 def group_for(event_type: str | None = None, form: str | None = None,
-              items: list[str] | None = None) -> str:
-    """Grupo del backtest para una presentación (form + items) o un tipo de evento del LLM."""
+              items: list[str] | None = None, title: str = "") -> str | None:
+    """Grupo del backtest para una presentación (form + items) o un tipo de evento del LLM.
+
+    None si no hay un grupo comparable: entonces se usa la volatilidad del valor (ratio_stats).
+    """
     if form:
         return event_groups(form, items or [])[0]
-    item = EVENT_TYPE_TO_ITEM.get(event_type or "otro", "8.01")
-    return event_groups("8-K", [item])[0]
+    if event_type == "resultados" and not EARNINGS_RE.search(title or ""):
+        return None
+    item = EVENT_TYPE_TO_ITEM.get(event_type or "")
+    return event_groups("8-K", [item])[0] if item else None
+
+
+@dataclass(frozen=True)
+class RatioStats:
+    """Cuántas veces lo normal se mueve un valor el día de una noticia (|anormal d0| / normal)."""
+    scope: str          # el ticker, o "todas" si el ticker no llega a min_n
+    n: int
+    median: float
+    p90: float
+    reliable: bool
+
+
+def ratio_stats(events: list[dict], before: datetime, min_n: int,
+                ticker: str | None = None) -> RatioStats | None:
+    """Ratio de las presentaciones anteriores a `before`: del ticker si llega a min_n, si no de todas."""
+    if before.tzinfo is None:
+        raise ValueError("before debe llevar zona horaria")
+    pool = [e for e in events if e.get("ratio") is not None and e["t_utc"] < before]
+    own = [e for e in pool if e["ticker"] == ticker] if ticker else []
+    scope = ticker if ticker and len(own) >= min_n else "todas"
+    if scope != "todas":
+        pool = own
+    if not pool:
+        return None
+    xs = [e["ratio"] for e in pool]
+    return RatioStats(scope=scope, n=len(xs), median=statistics.median(xs),
+                      p90=percentile(xs, 0.90), reliable=len(xs) >= min_n)
 
 
 def reaction_stats(events: list[dict], group: str, before: datetime, min_n: int,
@@ -107,49 +150,61 @@ def _r(x: float) -> float:
 
 
 def compute_range(snap: Snapshot, direction: str, stats: ReactionStats | None, *,
-                  stop_pct: float, held: bool = False) -> dict:
+                  stop_pct: float, held: bool = False, ratio: RatioStats | None = None) -> dict:
     """Rango orientativo. Devuelve un dict con 'action' y los niveles (o None).
 
     action: 'zona_compra' | 'ya_descontado' | 'zona_reducir' | 'sin_accion' | 'info'.
+    Sin `stats` (no hay grupo comparable o no hay histórico), la reacción típica es la
+    volatilidad diaria del valor por el ratio típico de un día con noticia (`ratio`).
     `stop_pct` sale de risk.suggested_stop_pct (settings.yaml); aquí no se cambia.
     """
     if direction not in ("positive", "negative", "neutral"):
         raise ValueError(f"dirección desconocida: {direction}")
     p, ref, vol = snap.price, snap.ref_close, snap.vol_daily
     moved = snap.move_since_ref
-    typical = stats.median_abs if stats else None
-    # Sin histórico se usa la volatilidad diaria como reacción típica (y se marca poco fiable).
-    typ = typical if typical is not None else vol
+    if stats is not None:
+        typ, p90, n, reliable, origen = stats.median_abs, stats.p90_abs, stats.n, stats.reliable, "historico"
+    else:
+        r_med = ratio.median if ratio else DEFAULT_NEWS_RATIO
+        typ = vol * r_med
+        p90 = vol * ratio.p90 if ratio else None
+        n, reliable, origen = (ratio.n if ratio else 0), bool(ratio and ratio.reliable), "volatilidad"
+    half = max(MIN_BAND_VOL * vol, 0.0)   # mínimo de media zona
+    typical_low, typical_high = ref * (1 - typ), ref * (1 + typ)
     out = {
         "direction": direction, "price": _r(p), "ref_close": _r(ref), "moved": moved,
-        "vol_daily": vol, "typical": typ, "typical_from": "historico" if stats else "volatilidad",
-        "p90": stats.p90_abs if stats else None, "n": stats.n if stats else 0,
-        "reliable": bool(stats and stats.reliable) and not snap.stale,
+        "vol_daily": vol, "typical": typ, "typical_from": origen, "p90": p90, "n": n,
+        "reliable": reliable and not snap.stale,
         "group": stats.group if stats else None, "timing": stats.timing if stats else None,
+        "ratio_scope": ratio.scope if (stats is None and ratio) else None,
+        "ratio_median": (ratio.median if ratio else DEFAULT_NEWS_RATIO) if stats is None else None,
         "stale": snap.stale, "entry_low": None, "entry_high": None, "no_chase_above": None,
         "stop": None, "stop_in_noise": False, "reduce_low": None, "reduce_high": None,
-        "typical_low": _r(ref * (1 - typ)), "typical_high": _r(ref * (1 + typ)),
+        "typical_low": _r(typical_low), "typical_high": _r(typical_high),
     }
     if direction == "positive":
-        techo = ref * (1 + typ)
+        techo = typical_high
         if p >= techo:
             out["action"] = "ya_descontado"
             out["no_chase_above"] = _r(techo)
             return out
         out["action"] = "zona_compra"
-        out["entry_low"] = _r(p * (1 - BUY_BELOW_VOL * vol))
-        out["entry_high"] = _r(min(p * (1 + BUY_ABOVE_VOL * vol), techo))
+        out["entry_low"] = _r(p * (1 - max(BUY_BELOW * typ, half)))
+        out["entry_high"] = _r(min(p * (1 + max(BUY_ABOVE * typ, half / 2)), techo))
         out["no_chase_above"] = _r(techo)
-        out["stop"] = _r(p * (1 - stop_pct))
-        out["stop_in_noise"] = stop_pct < STOP_NOISE_X * vol
+        stop = p * (1 - stop_pct)
+        out["stop"] = _r(stop)
+        # El stop está en el ruido si una reacción típica a la baja o un par de días normales
+        # lo pueden saltar sin que la noticia haya fallado.
+        out["stop_in_noise"] = stop >= typical_low or stop_pct < STOP_NOISE_X * vol
         return out
     if direction == "negative":
         if not held:   # cortos bloqueados: sin posición no hay nada que hacer
             out["action"] = "sin_accion"
             return out
         out["action"] = "zona_reducir"
-        out["reduce_low"] = _r(p * (1 - REDUCE_BELOW_VOL * vol))
-        out["reduce_high"] = _r(p * (1 + REDUCE_ABOVE_VOL * vol))
+        out["reduce_low"] = _r(p * (1 - max(REDUCE_BELOW * typ, half / 2)))
+        out["reduce_high"] = _r(p * (1 + max(REDUCE_ABOVE * typ, half)))
         return out
     out["action"] = "info"
     return out
@@ -174,8 +229,13 @@ def format_range(rng: dict, min_n: int) -> list[str]:
         lines.append(f"Reacción típica de «{rng['group']}»{momento}: ±{_pct(rng['typical'])}{p90} "
                      f"frente al índice · N={rng['n']}{fiable}")
     else:
-        lines.append(f"Sin histórico de este tipo: se usa la volatilidad diaria ±{_pct(rng['vol_daily'])} "
-                     "· N=0 (poco fiable)")
+        fiable = "" if rng["n"] >= min_n else " (poco fiable)"
+        quien = {None: "sin histórico, se supone", "todas": "de toda la lista"}.get(
+            rng.get("ratio_scope"), f"de {rng.get('ratio_scope')}")
+        ratio = f"{rng.get('ratio_median') or DEFAULT_NEWS_RATIO:.1f}".replace(".", ",")
+        lines.append(f"Sin histórico comparable para este tipo de noticia: volatilidad diaria "
+                     f"±{_pct(rng['vol_daily'])} × {ratio} (día con noticia, {quien}) = "
+                     f"±{_pct(rng['typical'])} · N={rng['n']}{fiable}")
     lines.append(f"Precio {_px(rng['price'])} · cierre anterior {_px(rng['ref_close'])} "
                  f"({_pct(rng['moved'], True)}) · rango típico {_px(rng['typical_low'])}–"
                  f"{_px(rng['typical_high'])}")
@@ -184,7 +244,9 @@ def format_range(rng: dict, min_n: int) -> list[str]:
         lines.append(f"Zona orientativa de compra: {_px(rng['entry_low'])}–{_px(rng['entry_high'])} · "
                      f"no perseguir sobre {_px(rng['no_chase_above'])} · stop sugerido {_px(rng['stop'])}")
         if rng["stop_in_noise"]:
-            lines.append("Ojo: el stop está dentro del movimiento normal de un día o dos.")
+            lines.append(f"Ojo: el stop {_px(rng['stop'])} está dentro del rango típico de esta noticia "
+                         "o del movimiento de un par de días normales: una reacción corriente "
+                         "puede saltarlo.")
     elif a == "ya_descontado":
         lines.append(f"Ya se movió más que la reacción típica: no perseguir sobre "
                      f"{_px(rng['no_chase_above'])}.")
