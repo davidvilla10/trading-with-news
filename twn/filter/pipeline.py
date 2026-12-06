@@ -5,7 +5,7 @@ from dataclasses import replace
 
 from twn.filter.cache import LLMCache, groups_key, item_key
 from twn.filter.events import group_relevant
-from twn.filter.llm import (DEFAULT_EFFORT, DEFAULT_MODEL, ESCALATE_BELOW, Classification, LLMError,
+from twn.filter.llm import (DEFAULT_EFFORT, DEFAULT_MODEL, ESCALATE_BELOW, PROMPT_VERSION, Classification, LLMError,
                             Usage, classify, format_line)
 from twn.filter.prefilter import near_duplicate, prefilter, title_tokens
 
@@ -32,16 +32,18 @@ def classify_cached(batch: list[dict], ticker: str, tickers: list[str], *, clien
                     model: str = DEFAULT_MODEL, effort: str = DEFAULT_EFFORT,
                     first_pass_model: str | None = None, cache: LLMCache | None = None,
                     usage: Usage | None = None, summary_chars: int = 500,
+                    escalate_below: float = ESCALATE_BELOW,
                     ) -> tuple[dict[str, Classification], Counter, dict]:
     """Clasifica solo lo que no está en caché.
 
     Con first_pass_model (p. ej. Haiku), una primera pasada barata clasifica todo lo nuevo y
     solo se reenvía al modelo final lo que puede importar: lo que marca como relevante y lo
-    que descarta con poca confianza (< ESCALATE_BELOW). Lo que descarta con seguridad se queda
+    que descarta con poca confianza (< escalate_below). Lo que descarta con seguridad se queda
     con su veredicto. Si la primera pasada falla, todo va al modelo final. Devuelve ({id: Classification}, recuento por origen, {id: clave}).
     LLMError se propaga si falla la llamada principal.
     """
-    chain = f"{first_pass_model}>{model}" if first_pass_model else model
+    chain = f"{first_pass_model}>{model}@{escalate_below}" if first_pass_model else model
+    chain += f"|v{PROMPT_VERSION}"
     if summary_chars != 500:
         chain += f"|resumen={summary_chars}"
     keys = {it["id"]: item_key(ticker, it["title"], it.get("summary", ""), chain) for it in batch}
@@ -66,7 +68,7 @@ def classify_cached(batch: list[dict], ticker: str, tickers: list[str], *, clien
             origen["primera pasada falló"] += 1   # se clasifica todo con el modelo final
     if primera is not None:
         subir = [it for it in nuevos if it["id"] not in primera
-                 or primera[it["id"]].relevant or primera[it["id"]].confidence < ESCALATE_BELOW]
+                 or primera[it["id"]].relevant or primera[it["id"]].confidence < escalate_below]
         ids_subir = {it["id"] for it in subir}
         for it in nuevos:
             if it["id"] not in ids_subir:
@@ -105,7 +107,7 @@ def dry_report(items: list[dict], ticker: str, tickers: list[str], *, client=Non
                model: str | None = None, effort: str | None = None,
                min_confidence: float = 0.0, usage: Usage | None = None,
                first_pass_model: str | None = None, cache: LLMCache | None = None,
-               on_event=None) -> list[str]:
+               escalate_below: float = ESCALATE_BELOW, on_event=None) -> list[str]:
     """Líneas para imprimir en --dry-run. Con client, clasifica lo que pasa el prefiltro.
 
     Los titulares relevantes del mismo hecho se agrupan en un paso aparte y se muestran juntos:
@@ -128,7 +130,7 @@ def dry_report(items: list[dict], ticker: str, tickers: list[str], *, client=Non
     try:
         res, origen, keys = classify_cached(batch, ticker, tickers, client=client, model=model,
                                             effort=effort, first_pass_model=first_pass_model,
-                                            cache=cache, usage=usage)
+                                            cache=cache, usage=usage, escalate_below=escalate_below)
     except LLMError as e:
         lines.append(f"[{ticker}] LLM: error, se sigue sin clasificar ({e})")
         return lines

@@ -13,7 +13,7 @@ Diseño completo: documento "trading-with-news: diseño v1" (Claude Docs).
     conda create -n twn python=3.12 -y && conda activate twn
     pip install -r requirements.txt
     copy .env.example .env      # rellena token, chat id, SEC_USER_AGENT y FINNHUB_API_KEY
-    pytest -q                   # debe dar 153 passed
+    pytest -q                   # debe dar 155 passed
     python send_test.py         # mensaje de prueba a Telegram
     python run_ingest.py --dry-run
     python diag_finnhub.py      # si Finnhub no responde: dónde se corta (no muestra la clave)
@@ -34,7 +34,7 @@ Diseño completo: documento "trading-with-news: diseño v1" (Claude Docs).
    Antes del LLM se quitan gratis las copias casi literales del mismo titular.
 4. **Medir calidad frente a coste** sobre los mismos titulares:
        python run_ingest.py --dry-run --save-fixture data/eval/hoy.json
-       python run_eval.py data/eval/hoy.json      # opus, haiku_opus, haiku, haiku_titulos
+       python run_eval.py data/eval/hoy.json      # opus, haiku_opus, haiku_opus_07, haiku, haiku_titulos
    Toma Opus como referencia y da precisión, cobertura, acuerdo en la dirección y coste de cada
    configuración, con la lista de titulares que gana o pierde. Repetirlo es gratis (caché).
    Necesita `ANTHROPIC_API_KEY` en `.env` (o `ant auth login`). Modelo y esfuerzo en la sección
