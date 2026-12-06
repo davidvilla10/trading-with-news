@@ -3,8 +3,8 @@ from datetime import date
 
 import pytest
 
-from twn.shadow import HEADER
-from twn.shadow_send import MAX_SEND, FOOTER, pick_recent, send_sample
+from twn.shadow_send import MAX_SEND, FOOTER, pick_recent, plain, send_sample, trial_text
+from twn.telegram_format import TEST_HEADER
 
 RANGE = {"action": "info", "typical_from": "historico", "group": "2.02 resultados", "timing": None,
          "typical": 0.07, "p90": 0.15, "n": 30, "price": 100.0, "ref_close": 100.0, "moved": 0.0,
@@ -32,7 +32,8 @@ def test_pick_recent_orden_dia_y_tope():
 def test_envia_marcado_como_prueba_y_en_silencio():
     enviados = []
 
-    def fake_send(token, chat, text, *, silent):
+    def fake_send(token, chat, text, *, silent, parse_mode):
+        assert parse_mode == "HTML"
         enviados.append((chat, text, silent))
 
     n = send_sample(RECS, n=2, token="T", chat_id="42", min_n=20, send_fn=fake_send,
@@ -40,13 +41,13 @@ def test_envia_marcado_como_prueba_y_en_silencio():
     assert n == 2 and len(enviados) == 2
     for chat, text, silent in enviados:
         assert chat == "42" and silent
-        assert text.startswith(HEADER) and text.endswith(FOOTER) and "N=30" in text
+        assert text.startswith(TEST_HEADER) and text.endswith(FOOTER) and "N=30" in text
 
 
 def test_fallo_no_para_y_no_muestra_el_token():
     impreso, llamadas = [], []
 
-    def roto(token, chat, text, *, silent):
+    def roto(token, chat, text, *, silent, parse_mode):
         llamadas.append(text)
         if len(llamadas) == 1:
             raise RuntimeError(f"HTTP 400 en https://api.telegram.org/bot{token}/sendMessage")
@@ -60,3 +61,8 @@ def test_fallo_no_para_y_no_muestra_el_token():
 def test_sin_credenciales_no_envia():
     with pytest.raises(ValueError):
         send_sample(RECS, n=1, token="", chat_id="42", min_n=20, send_fn=lambda *a, **k: None)
+
+
+def test_print_sin_etiquetas():
+    txt = plain(trial_text(RECS[0], 20))
+    assert "<b>" not in txt and "PRUEBA" in txt and "Noticia:" in txt

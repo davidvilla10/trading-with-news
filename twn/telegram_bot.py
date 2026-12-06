@@ -6,8 +6,12 @@ import urllib.request
 
 
 def send_message(token: str, chat_id: str, text: str, *, silent: bool = False,
-                 thread_id: int | None = None, timeout: int = 15) -> dict:
+                 thread_id: int | None = None, timeout: int = 15,
+                 parse_mode: str | None = None) -> dict:
     params = {"chat_id": chat_id, "text": text, "disable_notification": str(silent).lower()}
+    if parse_mode:   # "HTML": negritas y enlaces (el texto de terceros debe ir escapado)
+        params["parse_mode"] = parse_mode
+        params["disable_web_page_preview"] = "true"
     if thread_id is not None:
         params["message_thread_id"] = str(thread_id)
     data = urllib.parse.urlencode(params).encode()
