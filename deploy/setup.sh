@@ -72,7 +72,9 @@ systemctl daemon-reload
 if grep -qE '^FINNHUB_API_KEY=.+' /etc/twn/twn.env && grep -qE '^SEC_USER_AGENT=.+@' /etc/twn/twn.env; then
     grep -qE '^(ANTHROPIC_API_KEY=.+|TWN_LLM_MODEL=ollama:)' /etc/twn/twn.env \
         || echo ">> Aviso: sin ANTHROPIC_API_KEY ni modelo Ollama, el ciclo solo usará el prefiltro."
-    systemctl enable --now twn-ingest.timer twn-evaluate.timer twn-backtest.timer
+    systemctl enable --now twn-ingest.timer twn-evaluate.timer twn-backtest.timer twn-summary.timer
+    grep -qE '^TELEGRAM_BOT_TOKEN=.+' /etc/twn/twn.env && grep -qE '^TELEGRAM_CHAT_ID=.+' /etc/twn/twn.env \
+        || echo ">> Aviso: sin TELEGRAM_BOT_TOKEN y TELEGRAM_CHAT_ID no llegará el resumen diario del cierre."
     # Primer backtest (rangos de precio) si aún no existe.
     [ -f "$APP/data/backtest/events.csv" ] || systemctl start --no-block twn-backtest.service
     echo ">> Listo. Estado: systemctl list-timers 'twn-*'   Registro: journalctl -u twn-ingest -f"

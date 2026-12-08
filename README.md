@@ -67,6 +67,14 @@ rentabilidad anormal frente a QQQ en gap, d0, d1 y d5, y train/test cronológico
     python run_ingest.py --dry-run --llm --shadow   # avisos de PRUEBA con rango; no se envían
     python run_shadow.py                            # qué hizo el precio después de cada aviso
     python send_shadow_sample.py --last 3           # ensayo: manda a tu Telegram los 3 últimos de hoy, marcados PRUEBA
+    python run_daily_summary.py --date 2026-12-07 --print   # resumen del cierre de ese día (sin --print, lo envía)
+- **Resumen del cierre** (`twn/daily_summary.py`): cada día con sesión, a las 16:10 de Nueva York
+  (22:10 en Madrid casi todo el año), el servidor manda a tu Telegram, marcado 🧪 PRUEBA, cada aviso
+  sombra de la sesión regular con su hora, precio, zona de compra y stop, y qué pasó al cierre:
+  % frente al precio del aviso y ganancia o pérdida hipotética por cada `daily_summary.notional_usd`
+  (cifra ilustrativa, no un tamaño). Con velas de 5 min de Yahoo dice si el precio bajó a la zona
+  de compra **después** del aviso. Los negativos no sugieren cortos: solo si acertó la dirección.
+  Activo hasta `daily_summary.until` (hoy 2026-12-22); `enabled: false` lo apaga.
 - **Precio** (`twn/prices.py`): último precio, cierre anterior y volatilidad diaria desde Yahoo
   (sin clave). Con el mercado abierto, un precio de hace más de 20 min sale como desfasado.
 - **Rango** (`twn/ranges.py`), calculado en código; el LLM solo da la dirección:

@@ -64,6 +64,10 @@ llm:                              # clasificador de titulares (Fase 2). Solo cla
                                   # Al llegar, el ciclo sigue solo con el prefiltro hasta mañana
   pause_hours_on_billing_error: 1 # sin crédito o clave inválida: no se llama a Claude en 1 h
   spend_path: data/llm_spend.json # gasto de hoy y pausa (fuera de Git)
+daily_summary:                    # resumen del cierre a Telegram (🧪 PRUEBA), pedido por David el 2026-12-08
+  enabled: true
+  until: "2026-12-22"             # último día (de Nueva York) en que se envía: dos semanas de prueba
+  notional_usd: 1000              # cifra ilustrativa para "cuánto habrías ganado"; no es un tamaño de posición
 schedule:
   timezone: Europe/Madrid
   digest_times: ["15:00", "22:00"]

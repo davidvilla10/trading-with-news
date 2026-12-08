@@ -1,0 +1,13 @@
+[Unit]
+Description=trading-with-news: resumen del cierre a Telegram (PRUEBA, modo sombra)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=twn
+WorkingDirectory=/opt/twn/app
+# Necesita TELEGRAM_BOT_TOKEN y TELEGRAM_CHAT_ID en /etc/twn/twn.env (solo para este resumen).
+EnvironmentFile=/etc/twn/twn.env
+ExecStart=/opt/twn/venv/bin/python run_scheduled.py summary
+TimeoutStartSec=15min
