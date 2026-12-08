@@ -74,7 +74,14 @@ rentabilidad anormal frente a QQQ en gap, d0, d1 y d5, y train/test cronológico
   % frente al precio del aviso y ganancia o pérdida hipotética por cada `daily_summary.notional_usd`
   (cifra ilustrativa, no un tamaño). Con velas de 5 min de Yahoo dice si el precio bajó a la zona
   de compra **después** del aviso. Los negativos no sugieren cortos: solo si acertó la dirección.
-  Activo hasta `daily_summary.until` (hoy 2026-12-22); `enabled: false` lo apaga.
+  Activo hasta `daily_summary.until` (hoy 2026-12-11); `enabled: false` lo apaga.
+- **Tiempo real** (`twn/live.py`): desde `live_alerts.since` (2026-12-14) el servidor lanza el ciclo
+  con `--live` y envía cada aviso sombra nuevo con dirección en cuanto sale, también en premercado
+  y tras el cierre (ventana de 4:00 a 20:00 en Nueva York: 10:00 a 02:00 en Madrid casi todo el año;
+  lo publicado de noche llega a las 10:00, con su antigüedad). Prioridad con `twn/priority.py`: solo
+  suena lo urgente (mercado abierto, noticia fresca, tipo urgente y movimiento ≥ `alerts.min_move_pct`,
+  máximo `alerts.max_urgent_per_day`); el resto llega en silencio. Tope de `live_alerts.max_per_day`
+  avisos al día y sin repetir empresa y dirección en `cooldown_min`. Negativos: nunca cortos.
 - **Precio** (`twn/prices.py`): último precio, cierre anterior y volatilidad diaria desde Yahoo
   (sin clave). Con el mercado abierto, un precio de hace más de 20 min sale como desfasado.
 - **Rango** (`twn/ranges.py`), calculado en código; el LLM solo da la dirección:

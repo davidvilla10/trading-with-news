@@ -5,8 +5,9 @@ Uso:  python run_scheduled.py ingest      ciclo sombra si estamos en horario de 
       python run_scheduled.py summary     resumen del cierre a Telegram (🧪 PRUEBA, días con sesión)
       python run_scheduled.py ingest --force   ignora el horario (para probar a mano)
 
-El ciclo va siempre con --dry-run --llm --shadow y no envía nada. Solo `summary` envía, a
-TELEGRAM_CHAT_ID y marcado como PRUEBA, mientras daily_summary esté activo en settings.yaml.
+El ciclo va siempre con --dry-run --llm --shadow (no toca la base de noticias). Envía a
+TELEGRAM_CHAT_ID solo: `summary` (marcado PRUEBA, mientras daily_summary esté activo) y, desde
+live_alerts.since, el ciclo con --live (avisos en tiempo real, ventana ampliada a premercado).
 La evaluación se guarda en data/shadow/reports/AAAA-MM-DD.txt (fuera de Git).
 """
 import argparse
@@ -14,8 +15,8 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 
-from twn.config import ROOT
-from twn.scheduler import (evaluate_command, had_session, in_window, ingest_command,
+from twn.config import ROOT, load_settings
+from twn.scheduler import (evaluate_command, had_session, ingest_command, ingest_plan,
                            summary_command)
 
 p = argparse.ArgumentParser()
@@ -25,10 +26,11 @@ args = p.parse_args()
 
 now = datetime.now(timezone.utc)
 if args.job == "ingest":
-    if not args.force and not in_window(now):
+    toca, live = ingest_plan(now, load_settings())
+    if not args.force and not toca:
         print(f"{now.isoformat(timespec='seconds')} fuera de horario de mercado: nada que hacer")
         sys.exit(0)
-    sys.exit(subprocess.run(ingest_command(), cwd=ROOT).returncode)
+    sys.exit(subprocess.run(ingest_command(live=live), cwd=ROOT).returncode)
 
 if not args.force and not had_session(now):
     print(f"{now.isoformat(timespec='seconds')} hoy no hubo sesión: nada que hacer")

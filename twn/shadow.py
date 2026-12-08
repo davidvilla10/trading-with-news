@@ -227,10 +227,11 @@ class ShadowRunner:
 
     def __init__(self, cfg: dict, log: ShadowLog, events: list[dict], *,
                  snapshot_fn=fetch_snapshot, clock=now_utc, out=print,
-                 held: set[str] | None = None):
+                 held: set[str] | None = None, on_record=None):
         self.cfg, self.log, self.events = cfg, log, events
         self.snapshot_fn, self.clock, self.out = snapshot_fn, clock, out
         self.held = held or set()
+        self.on_record = on_record   # p. ej. twn.live.LiveNotifier.handle (avisos en tiempo real)
         self.min_n = cfg["alerts"]["min_n_reliable"]
         self.stop_pct = cfg["risk"]["suggested_stop_pct"]   # solo se lee
         self._snaps: dict[str, Snapshot | None] = {}
@@ -274,4 +275,9 @@ class ShadowRunner:
                           reason=reason, snap=snap, rng=rng, created_utc=now, url=url)
         self.log.append(rec)
         self.out(shadow_text(rec, self.min_n))
+        if self.on_record is not None:
+            try:
+                self.on_record(rec)
+            except Exception as e:   # un fallo del envío no para el ciclo
+                self.out(f"[{ticker}] tiempo real: error {type(e).__name__}: {e}")
         return rec

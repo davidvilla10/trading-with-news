@@ -11,6 +11,9 @@ Uso:  python run_ingest.py               un ciclo (guarda y avisa por Telegram)
       python run_ingest.py --dry-run --llm --shadow    modo sombra: avisos de PRUEBA con rango de
                                                        precio, solo impresos y guardados en
                                                        data/shadow/alerts.jsonl (no se envían)
+      python run_ingest.py --dry-run --llm --shadow --live   además envía a Telegram los avisos
+                                                       nuevos con dirección, si live_alerts está
+                                                       activo hoy (twn/live.py). Sigue sin tocar la BD
 
 - EDGAR: solo los formularios de ingest.forms (8-K, 6-K...).
 - Finnhub: se guarda todo; a Telegram solo van titulares que pasan el prefiltro (no genéricos y
@@ -45,7 +48,8 @@ saved: dict[str, list[dict]] = {}
 dry = "--dry-run" in sys.argv or fixture is not None   # con fixture nunca se guarda ni envía
 loop = "--loop" in sys.argv
 use_llm = "--llm" in sys.argv and dry                   # de momento el LLM solo en modo prueba
-use_shadow = "--shadow" in sys.argv and dry             # el modo sombra nunca envía ni toca la BD
+use_shadow = "--shadow" in sys.argv and dry             # el modo sombra nunca toca la BD
+use_live = "--live" in sys.argv and use_shadow          # tiempo real: envía los avisos sombra nuevos
 cfg, env = load_settings(), load_env()
 lcfg = cfg.get("llm", {})
 usage = Usage()   # tokens del LLM en esta ejecución (para estimar el coste)
@@ -73,7 +77,24 @@ def _shadow_runner():
     if not events:
         print("Modo sombra sin backtest (data/backtest/events.csv): los rangos usan solo la "
               "volatilidad y salen como poco fiables. Ejecuta python run_backtest.py")
-    return ShadowRunner(cfg, ShadowLog(ROOT / "data" / "shadow" / "alerts.jsonl"), events)
+    return ShadowRunner(cfg, ShadowLog(ROOT / "data" / "shadow" / "alerts.jsonl"), events,
+                        on_record=_live_handler())
+
+
+def _live_handler():
+    """Envío en tiempo real (pedido por David): solo con --live y live_alerts activo hoy."""
+    if not use_live:
+        return None
+    from twn.live import LiveNotifier, live_active
+    from twn.market_hours import NY_TZ
+    if not live_active(datetime.now(timezone.utc).astimezone(NY_TZ).date(), cfg):
+        print("Tiempo real desactivado hoy (live_alerts en settings.yaml): solo modo sombra")
+        return None
+    if not (token and chat):
+        print("Tiempo real: falta TELEGRAM_BOT_TOKEN o TELEGRAM_CHAT_ID; solo modo sombra")
+        return None
+    return LiveNotifier(cfg, token=token, chat_id=chat, send_fn=send_message,
+                        state_path=ROOT / "data" / "shadow" / "live_sent.jsonl").handle
 
 
 shadow = _shadow_runner()

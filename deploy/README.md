@@ -9,8 +9,11 @@ El servidor ejecuta, sin depender del portátil ni de WARP:
   evaluación de `run_shadow.py` en `data/shadow/reports/AAAA-MM-DD.txt`.
 - `run_scheduled.py summary` cada día con sesión a las 16:10 de Nueva York: manda a tu Telegram,
   marcado 🧪 PRUEBA, el resumen del cierre con los avisos sombra de la sesión y su resultado
-  (`run_daily_summary.py`). Es lo único que envía, y solo mientras `daily_summary` esté activo en
+  (`run_daily_summary.py`), solo mientras `daily_summary` esté activo en
   `settings.yaml` (hasta `until`). Necesita `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID` en `/etc/twn/twn.env`.
+- Desde `live_alerts.since` (2026-12-14), el ciclo de ingesta trabaja de 4:00 a 20:00 de Nueva York y
+  va con `--live`: envía los avisos nuevos en tiempo real al mismo chat (`twn/live.py`). Sin cambiar
+  nada en el servidor: lo decide el código cada 5 min. Para apagarlo, `live_alerts.enabled: false`.
 - `run_backtest.py` los domingos, para tener los rangos de precio al día.
 
 Todo queda en el disco del servidor (`/opt/twn/app/data/`: cachés SQLite, `data/shadow/`).

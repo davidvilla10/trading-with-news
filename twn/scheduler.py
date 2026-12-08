@@ -49,11 +49,27 @@ def had_session(now_utc: datetime) -> bool:
     return regular_session(now_utc.astimezone(NY_TZ).date()) is not None
 
 
-def ingest_command(python: str = sys.executable) -> list[str]:
-    """Ciclo de ingesta en modo sombra. Siempre con --dry-run (nunca envía ni guarda en BD)."""
-    cmd = [python, *INGEST_ARGS]
-    assert "--dry-run" in cmd   # salvaguarda: el servidor nunca envía mensajes reales
+def ingest_command(python: str = sys.executable, live: bool = False) -> list[str]:
+    """Ciclo de ingesta en modo sombra. Siempre con --dry-run (nunca guarda en la BD de noticias).
+
+    Con `live`, añade --live: los avisos sombra nuevos con dirección se envían al chat
+    autorizado (twn/live.py), solo si live_alerts está activo ese día.
+    """
+    cmd = [python, *INGEST_ARGS] + (["--live"] if live else [])
+    assert "--dry-run" in cmd   # salvaguarda: el servidor nunca usa el envío antiguo ni la BD
     return cmd
+
+
+def ingest_plan(now_utc: datetime, cfg: dict) -> tuple[bool, bool]:
+    """(toca trabajar, en tiempo real). Con live_alerts activo, la ventana se amplía a
+    premercado y tras el cierre (live_alerts.pre_open_min / post_close_min)."""
+    from twn.live import live_active
+    live = live_active(now_utc.astimezone(NY_TZ).date(), cfg)
+    if not live:
+        return in_window(now_utc), False
+    lc = cfg.get("live_alerts") or {}
+    return in_window(now_utc, int(lc.get("pre_open_min", PRE_OPEN_MIN)),
+                     int(lc.get("post_close_min", POST_CLOSE_MIN))), True
 
 
 def evaluate_command(python: str = sys.executable) -> list[str]:

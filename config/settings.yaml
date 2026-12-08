@@ -66,8 +66,15 @@ llm:                              # clasificador de titulares (Fase 2). Solo cla
   spend_path: data/llm_spend.json # gasto de hoy y pausa (fuera de Git)
 daily_summary:                    # resumen del cierre a Telegram (🧪 PRUEBA), pedido por David el 2026-12-08
   enabled: true
-  until: "2026-12-22"             # último día (de Nueva York) en que se envía: dos semanas de prueba
+  until: "2026-12-11"             # último día (de Nueva York) en que se envía; desde el 14, tiempo real
   notional_usd: 1000              # cifra ilustrativa para "cuánto habrías ganado"; no es un tamaño de posición
+live_alerts:                      # avisos en tiempo real a Telegram (twn/live.py), pedido por David el 2026-12-08
+  enabled: true
+  since: "2026-12-14"             # primer día (de Nueva York) en que se envían
+  pre_open_min: 330               # el ciclo empieza 5 h 30 min antes de la apertura (4:00 NY, 10:00 Madrid)
+  post_close_min: 240             # y acaba 4 h después del cierre (20:00 NY, 02:00 Madrid)
+  max_per_day: 15                 # tope de avisos al día (los urgentes, además, con alerts.max_urgent_per_day)
+  cooldown_min: 60                # misma empresa y misma dirección: no se repite antes de 60 min
 schedule:
   timezone: Europe/Madrid
   digest_times: ["15:00", "22:00"]
