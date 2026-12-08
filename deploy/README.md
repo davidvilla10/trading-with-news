@@ -7,6 +7,10 @@ El servidor ejecuta, sin depender del portátil ni de WARP:
   Telegram** ni escribe en la base de noticias.
 - `run_scheduled.py evaluate` cada día con sesión a las 17:30 de Nueva York: guarda la
   evaluación de `run_shadow.py` en `data/shadow/reports/AAAA-MM-DD.txt`.
+- `run_scheduled.py summary` cada día con sesión a las 16:10 de Nueva York: manda a tu Telegram,
+  marcado 🧪 PRUEBA, el resumen del cierre con los avisos sombra de la sesión y su resultado
+  (`run_daily_summary.py`). Es lo único que envía, y solo mientras `daily_summary` esté activo en
+  `settings.yaml` (hasta `until`). Necesita `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID` en `/etc/twn/twn.env`.
 - `run_backtest.py` los domingos, para tener los rangos de precio al día.
 
 Todo queda en el disco del servidor (`/opt/twn/app/data/`: cachés SQLite, `data/shadow/`).
@@ -31,7 +35,7 @@ LaLiga, que es lo que cortaba Finnhub). Al crear la cuenta, **no elijas la regi�
 
 3. La primera vez imprime una clave pública: pégala en GitHub → repo → Settings → Deploy keys
    (sin "Allow write access") y repite el paso 2.
-4. Rellena las claves (solo las de este fichero, **sin token de Telegram**; `ANTHROPIC_API_KEY` es opcional) y repite el paso 2:
+4. Rellena las claves (solo las de este fichero; `ANTHROPIC_API_KEY` es opcional; el token de Telegram solo hace falta para el resumen del cierre) y repite el paso 2:
 
        nano /etc/twn/twn.env
 
@@ -50,11 +54,14 @@ servidor. Para volver a Claude, borra esa línea. Antes de usarlo, compara su ca
     systemctl list-timers 'twn-*'                 # próximas ejecuciones
     journalctl -u twn-ingest -f                   # ciclo en directo
     cat /opt/twn/app/data/shadow/reports/*.txt    # evaluaciones diarias
+    wc -l /opt/twn/app/data/shadow/alerts.jsonl   # cuántos avisos sombra lleva guardados
+    systemd-run --wait -p User=twn -p WorkingDirectory=/opt/twn/app -p EnvironmentFile=/etc/twn/twn.env \
+        /opt/twn/venv/bin/python run_daily_summary.py --date 2026-12-07   # enviar el resumen de un día pasado
     systemd-run --wait -p User=twn -p WorkingDirectory=/opt/twn/app -p EnvironmentFile=/etc/twn/twn.env \
         /opt/twn/venv/bin/python run_scheduled.py ingest --force    # probar ya, fuera de horario
     bash /opt/twn/app/deploy/setup.sh git@github.com:davidvilla10/trading-with-news.git development   # actualizar
 
-Para parar: `systemctl disable --now twn-ingest.timer twn-evaluate.timer twn-backtest.timer`.
+Para parar: `systemctl disable --now twn-ingest.timer twn-evaluate.timer twn-backtest.timer twn-summary.timer`.
 
 Coste del LLM: cada ciclo solo clasifica titulares nuevos (el resto sale de `data/llm_cache.db`).
 Vigila la consola de Anthropic la primera semana.

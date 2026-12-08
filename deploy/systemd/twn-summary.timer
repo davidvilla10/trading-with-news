@@ -1,0 +1,9 @@
+[Unit]
+Description=trading-with-news: resumen tras el cierre (16:10 Nueva York = 22:10 Madrid casi todo el año)
+
+[Timer]
+OnCalendar=Mon..Fri 16:10 America/New_York
+Persistent=false
+
+[Install]
+WantedBy=timers.target

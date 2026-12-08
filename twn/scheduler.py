@@ -5,8 +5,9 @@ decide en código si toca trabajar, con el calendario de `twn.market_hours`
 (sesión en Nueva York, festivos y cierres anticipados de NYSE). Así el horario
 de verano y los festivos salen solos, sin tocar el temporizador.
 
-Los comandos llevan siempre `--dry-run`: desde el servidor no se envía nada a
-Telegram ni se escribe en la base de noticias.
+El ciclo de ingesta lleva siempre `--dry-run`: no envía avisos a Telegram ni escribe en
+la base de noticias. La única excepción, pedida por David, es el resumen diario del cierre
+(`run_daily_summary.py`), marcado como PRUEBA y solo al chat autorizado.
 """
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ POST_CLOSE_MIN = 30
 
 INGEST_ARGS = ("run_ingest.py", "--dry-run", "--llm", "--shadow")
 EVALUATE_ARGS = ("run_shadow.py",)
+SUMMARY_ARGS = ("run_daily_summary.py",)
 
 
 def in_window(now_utc: datetime, pre_open_min: int = PRE_OPEN_MIN,
@@ -57,3 +59,9 @@ def ingest_command(python: str = sys.executable) -> list[str]:
 def evaluate_command(python: str = sys.executable) -> list[str]:
     """Evaluación de los avisos sombra (solo lee precios de Yahoo; no envía nada)."""
     return [python, *EVALUATE_ARGS]
+
+
+def summary_command(python: str = sys.executable) -> list[str]:
+    """Resumen del cierre (🧪 PRUEBA) al chat autorizado. El periodo activo se decide en
+    run_daily_summary.py con la sección daily_summary de settings.yaml."""
+    return [python, *SUMMARY_ARGS]
