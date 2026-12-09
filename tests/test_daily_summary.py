@@ -129,3 +129,12 @@ def test_periodo_configurable():
 def test_comando_programado():
     assert summary_command("py")[1] == "run_daily_summary.py"
     assert "--dry-run" not in summary_command("py")
+
+
+def test_cartera_marcada_y_zona_para_reducir():
+    red = {**INFO, "action": "zona_reducir", "reduce_low": 49.0, "reduce_high": 51.0}
+    alerts = [rec("n", utc(16).isoformat(), ticker="AVGO", direction="negative", rng=red)]
+    m = build_summary(DAY, alerts, {"AVGO": DayPrices(close=48.0)}, notional=1000, min_n=20,
+                      held={"AVGO"})[0]
+    assert "📌 en cartera" in m and "zona para reducir 49,00 $ – 51,00 $" in m
+    assert "dirección acertada" in m

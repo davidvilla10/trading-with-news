@@ -77,8 +77,10 @@ def _shadow_runner():
     if not events:
         print("Modo sombra sin backtest (data/backtest/events.csv): los rangos usan solo la "
               "volatilidad y salen como poco fiables. Ejecuta python run_backtest.py")
+    from twn.live import held_tickers
+    # held: con posición, un aviso negativo da zona para reducir (nunca cortos)
     return ShadowRunner(cfg, ShadowLog(ROOT / "data" / "shadow" / "alerts.jsonl"), events,
-                        on_record=_live_handler())
+                        on_record=_live_handler(), held=held_tickers(cfg))
 
 
 def _live_handler():

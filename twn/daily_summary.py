@@ -97,12 +97,13 @@ def _money(x: float) -> str:
     return f"{signo}{_usd(abs(x))}"
 
 
-def _alert_block(i: int, o: dict, notional: float) -> str:
+def _alert_block(i: int, o: dict, notional: float, held: frozenset = frozenset()) -> str:
     rec, rng = o["rec"], o["rec"]["range"]
     emoji, palabra = DIRECTION.get(rec["direction"], ("⚪", rec["direction"]))
     nombre = COMPANY_NAMES.get(rec["ticker"], rec["ticker"])
     lines = [f"<b>{i}. {_hora(rec['created_utc'])} · {emoji} {escape(nombre)} "
-             f"({escape(rec['ticker'])})</b> · {palabra}",
+             f"({escape(rec['ticker'])})</b> · {palabra}"
+             + (" · 📌 en cartera" if rec["ticker"] in held else ""),
              f"📰 {escape(rec['title'][:140])}"]
     a = rng.get("action")
     precio = f"💵 Precio del aviso: {_usd(rng['price'])}"
@@ -111,7 +112,9 @@ def _alert_block(i: int, o: dict, notional: float) -> str:
                    f" · 🛑 stop {_usd(rng['stop'])}")
     elif a == "ya_descontado":
         precio += " · ⏸️ ya descontado, no perseguir"
-    elif a in ("sin_accion", "zona_reducir"):
+    elif a == "zona_reducir":
+        precio += f" · ✂️ zona para reducir {_usd(rng['reduce_low'])} – {_usd(rng['reduce_high'])}"
+    elif a == "sin_accion":
         precio += " · ⏸️ no era de compra (sin cortos)"
     else:
         precio += " · ℹ️ solo información"
@@ -136,7 +139,8 @@ def _alert_block(i: int, o: dict, notional: float) -> str:
 
 
 def build_summary(day: date, alerts: list[dict], prices: dict[str, DayPrices | None], *,
-                  notional: float, min_n: int, bench: tuple[float, float] | None = None) -> list[str]:
+                  notional: float, min_n: int, bench: tuple[float, float] | None = None,
+                  held: set[str] | frozenset = frozenset()) -> list[str]:
     """Mensajes HTML de Telegram (uno o varios, por el límite de longitud).
 
     `prices`: ticker -> DayPrices del día. `bench`: (cierre anterior, cierre) de QQQ.
@@ -149,7 +153,7 @@ def build_summary(day: date, alerts: list[dict], prices: dict[str, DayPrices | N
         return ["\n".join(head + ["", "Hoy no hubo avisos en la sesión. El bot sigue en marcha."])]
 
     outs = [outcome(r, prices.get(r["ticker"]), notional) for r in alerts]
-    blocks = [_alert_block(i, o, notional) for i, o in enumerate(outs, 1)]
+    blocks = [_alert_block(i, o, notional, frozenset(held)) for i, o in enumerate(outs, 1)]
 
     compras = [o for o in outs if o["pnl"] is not None]
     dirigidos = [o["acierta"] for o in outs if o["acierta"] is not None]

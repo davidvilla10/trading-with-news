@@ -82,6 +82,10 @@ rentabilidad anormal frente a QQQ en gap, d0, d1 y d5, y train/test cronológico
   suena lo urgente (mercado abierto, noticia fresca, tipo urgente y movimiento ≥ `alerts.min_move_pct`,
   máximo `alerts.max_urgent_per_day`); el resto llega en silencio. Tope de `live_alerts.max_per_day`
   avisos al día y sin repetir empresa y dirección en `cooldown_min`. Negativos: nunca cortos.
+- **Valores en cartera** (`portfolio.held`, hoy AVGO, AMD y NVDA): sus avisos van siempre como
+  URGENTE (con sonido), a cualquier hora, incluidas las presentaciones de la SEC sin dirección
+  (resultados), sin tope diario ni espera; solo el tope de urgentes los pasa a silencio. Los negativos
+  dan zona para reducir. Ya activos desde `live_alerts.held_since` (2026-12-09); el resumen los marca 📌.
 - **Precio** (`twn/prices.py`): último precio, cierre anterior y volatilidad diaria desde Yahoo
   (sin clave). Con el mercado abierto, un precio de hace más de 20 min sale como desfasado.
 - **Rango** (`twn/ranges.py`), calculado en código; el LLM solo da la dirección:

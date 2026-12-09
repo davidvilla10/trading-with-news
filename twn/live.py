@@ -8,7 +8,11 @@ código. El LLM solo ha clasificado el texto.
 Reglas, todas en código:
 - Prioridad con `twn.priority.classify_priority` (reglas de `alerts` en settings.yaml, solo
   lectura): solo un aviso "urgente" suena; el resto llega en silencio. Fuera del horario
-  regular nunca es urgente.
+  regular nunca es urgente, salvo los valores en cartera.
+- Valores en cartera (`portfolio.held`, pedido por David el 2026-12-09): siempre URGENTE, a
+  cualquier hora y también las presentaciones de la SEC sin dirección (p. ej. resultados), sin
+  tope diario ni espera entre avisos; el tope de urgentes (`alerts.max_urgent_per_day`) sigue
+  mandando: pasado el tope llegan en silencio. Desde `held_since` y hasta `since`, solo estos.
 - Tope diario de avisos (`live_alerts.max_per_day`) y tope de urgentes (`alerts.max_urgent_per_day`).
 - Una misma empresa con la misma dirección no se repite antes de `cooldown_min` minutos.
 - Nunca cortos: un aviso negativo sin posición dice "no comprar", no "vender en corto".
@@ -27,13 +31,26 @@ from twn.telegram_format import format_alert_html
 HEADERS = {"urgent": "🚨 <b>URGENTE</b>", "relevant": "🔔 <b>Aviso</b>", "digest": "🔔 <b>Aviso</b>"}
 
 
-def live_active(day: date, cfg: dict) -> bool:
-    """True si los avisos en tiempo real están activos ese día (sección live_alerts)."""
+def held_tickers(cfg: dict) -> set[str]:
+    return {str(t).upper() for t in (cfg.get("portfolio") or {}).get("held") or []}
+
+
+def live_mode(day: date, cfg: dict) -> str | None:
+    """'all' (todos los avisos), 'held' (solo valores en cartera) o None, según live_alerts."""
     lc = cfg.get("live_alerts") or {}
     if not lc.get("enabled", False):
-        return False
-    since = lc.get("since")
-    return not (since and day < date.fromisoformat(str(since)))
+        return None
+    since, held_since = lc.get("since"), lc.get("held_since")
+    if not since or day >= date.fromisoformat(str(since)):
+        return "all"
+    if held_since and day >= date.fromisoformat(str(held_since)) and held_tickers(cfg):
+        return "held"
+    return None
+
+
+def live_active(day: date, cfg: dict) -> bool:
+    """True si hay algún aviso en tiempo real activo ese día."""
+    return live_mode(day, cfg) is not None
 
 
 def session_label(t_utc: datetime) -> str:
@@ -49,9 +66,10 @@ def session_label(t_utc: datetime) -> str:
     return "mercado abierto"
 
 
-def live_text(rec: dict, priority: str, min_n: int) -> str:
+def live_text(rec: dict, priority: str, min_n: int, held: bool = False) -> str:
     t = datetime.fromisoformat(rec["created_utc"])
-    head = (f"{HEADERS.get(priority, HEADERS['relevant'])} · {session_label(t)} · "
+    head = (f"{HEADERS.get(priority, HEADERS['relevant'])}{' · 📌 en cartera' if held else ''} · "
+            f"{session_label(t)} · "
             f"{t.astimezone(MADRID_TZ):%H:%M} Madrid")
     if rec.get("published_at"):
         try:
@@ -79,6 +97,7 @@ class LiveNotifier:
         self.max_per_day = int(lc.get("max_per_day", 15))
         self.cooldown = timedelta(minutes=float(lc.get("cooldown_min", 60)))
         self.min_n = cfg["alerts"]["min_n_reliable"]
+        self.held = held_tickers(cfg)
 
     def _sent(self) -> list[dict]:
         if not self.path.exists():
@@ -93,13 +112,23 @@ class LiveNotifier:
 
     def decide(self, rec: dict) -> str | None:
         """Prioridad con la que se enviaría, o None si no se envía (y por qué, en el log)."""
-        if rec.get("direction") not in ("positive", "negative"):
-            return None
         now = datetime.fromisoformat(rec["created_utc"])
+        held = rec["ticker"] in self.held
+        modo = live_mode(now.astimezone(NY_TZ).date(), self.cfg)
+        if modo is None or (modo == "held" and not held):
+            return None
+        if rec.get("direction") not in ("positive", "negative") and not held:
+            return None
         hoy = now.astimezone(MADRID_TZ).date()
         sent = self._sent()
         de_hoy = [s for s in sent
                   if datetime.fromisoformat(s["sent_utc"]).astimezone(MADRID_TZ).date() == hoy]
+        urgentes = sum(s["priority"] == "urgent" for s in de_hoy)
+        if held:   # en cartera: siempre urgente, salvo pasado el tope de urgentes
+            if urgentes >= self.cfg["alerts"]["max_urgent_per_day"]:
+                self.out(f"[{rec['ticker']}] tiempo real: tope de urgentes; va en silencio")
+                return "relevant"
+            return "urgent"
         if len(de_hoy) >= self.max_per_day:
             self.out(f"[{rec['ticker']}] tiempo real: tope de {self.max_per_day} avisos hoy")
             return None
@@ -118,7 +147,6 @@ class LiveNotifier:
                           event_type=rec.get("event_type") or "otro", sentiment=rec["direction"],
                           is_new=True, age_seconds=edad, market_open=is_market_open(now),
                           price_move_pct=rec["range"].get("moved", 0.0) * 100)
-        urgentes = sum(s["priority"] == "urgent" for s in de_hoy)
         prio = classify_priority(ctx, self.cfg, urgent_today=urgentes)
         return None if prio == "suppressed" else prio
 
@@ -128,7 +156,7 @@ class LiveNotifier:
         if prio is None:
             return False
         try:
-            self.send_fn(self.token, self.chat_id, live_text(rec, prio, self.min_n),
+            self.send_fn(self.token, self.chat_id, live_text(rec, prio, self.min_n, rec["ticker"] in self.held),
                          silent=prio != "urgent", parse_mode="HTML")
         except Exception as e:
             self.out(f"[{rec['ticker']}] tiempo real: no se pudo enviar: {type(e).__name__}: "

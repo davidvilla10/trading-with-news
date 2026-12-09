@@ -3,13 +3,14 @@ from datetime import date, datetime, timezone
 
 import pytest
 
-from twn.live import LiveNotifier, live_active, live_text, session_label
+from twn.live import LiveNotifier, live_active, live_mode, live_text, session_label
 from twn.scheduler import ingest_command, ingest_plan
 
 CFG = {"alerts": {"late_after_seconds": 300, "max_urgent_per_day": 10, "min_move_pct": 1.0,
                   "min_n_reliable": 20, "urgent_event_types": ["acuerdo", "gobierno", "regulacion"]},
-       "watchlist": {"NVDA": {}, "AMD": {}},
-       "live_alerts": {"enabled": True, "since": "2026-12-14", "max_per_day": 3, "cooldown_min": 60,
+       "watchlist": {"NVDA": {}, "AMD": {}, "AVGO": {}},
+       "portfolio": {"held": ["AVGO"]},
+       "live_alerts": {"enabled": True, "since": "2026-12-14", "held_since": "2026-12-09", "max_per_day": 3, "cooldown_min": 60,
                        "pre_open_min": 330, "post_close_min": 240}}
 RANGE = {"action": "zona_compra", "price": 100.0, "ref_close": 98.0, "moved": 0.02,
          "entry_low": 97.0, "entry_high": 99.0, "no_chase_above": 102.0, "stop": 95.0,
@@ -31,7 +32,8 @@ def notifier(tmp_path, sent):
 
 
 def test_activo_desde_el_14():
-    assert not live_active(date(2026, 12, 11), CFG) and live_active(date(2026, 12, 14), CFG)
+    assert live_mode(date(2026, 12, 8), CFG) is None
+    assert live_mode(date(2026, 12, 11), CFG) == "held" and live_mode(date(2026, 12, 14), CFG) == "all"
     assert not live_active(date(2026, 12, 14), {"live_alerts": {"enabled": False}})
     assert not live_active(date(2026, 12, 14), {})
 
@@ -105,9 +107,10 @@ def test_etiquetas_de_sesion():
 
 def test_ventana_ampliada_solo_con_tiempo_real():
     u = lambda d, h, m=0: datetime(2026, 12, d, h, m, tzinfo=timezone.utc)
-    # viernes 11: ventana normal (14:00-21:30 UTC), sin --live
-    assert ingest_plan(u(11, 12), CFG) == (False, False)
-    assert ingest_plan(u(11, 15), CFG) == (True, False)
+    # martes 8: ventana normal (14:00-21:30 UTC), sin --live
+    assert ingest_plan(u(8, 12), CFG) == (False, False)
+    assert ingest_plan(u(8, 15), CFG) == (True, False)
+    assert ingest_plan(u(11, 12), CFG) == (True, True)    # desde el 9, solo cartera, ya ampliada
     # lunes 14: de 9:00 UTC (4:00 NY) a 01:00 UTC (20:00 NY), con --live
     assert ingest_plan(u(14, 9), CFG) == (True, True)
     assert ingest_plan(u(14, 8, 59), CFG) == (False, True)
@@ -121,3 +124,28 @@ def test_muestra_antiguedad_de_la_noticia():
     r = rec("a", "2026-12-14T09:00:00+00:00", published="2026-12-14T02:00:00+00:00")
     assert "noticia de hace 7 h" in live_text(r, "relevant", 20)
     assert "noticia de hace" not in live_text(rec("b", "2026-12-14T15:00:00+00:00"), "urgent", 20)
+
+
+def test_cartera_siempre_urgente_incluso_antes_del_14(tmp_path):
+    sent = []
+    n = notifier(tmp_path, sent)
+    # miércoles 9, tras el cierre (22:30 UTC): resultados de AVGO por la SEC, sin dirección
+    r = rec("a", "2026-12-09T22:30:00+00:00", ticker="AVGO", direction="neutral", event_type="resultados")
+    r["range"] = {**RANGE, "action": "info"}
+    assert n.handle(r)
+    assert sent[-1][2] is False and "URGENTE" in sent[-1][1] and "en cartera" in sent[-1][1]
+    # sin espera entre avisos ni tope diario para la cartera
+    assert n.handle(rec("b", "2026-12-09T22:35:00+00:00", ticker="AVGO"))
+    # antes del 14, lo que no está en cartera no se envía
+    assert not n.handle(rec("c", "2026-12-09T15:00:00+00:00", ticker="NVDA"))
+    assert len(sent) == 2
+
+
+def test_cartera_respeta_tope_de_urgentes(tmp_path):
+    sent = []
+    cfg = {**CFG, "alerts": {**CFG["alerts"], "max_urgent_per_day": 1}}
+    n = LiveNotifier(cfg, token="T", chat_id="42", out=lambda s: None, state_path=tmp_path / "l",
+                     send_fn=lambda t, c, x, *, silent, parse_mode: sent.append(silent))
+    assert n.handle(rec("a", "2026-12-09T15:00:00+00:00", ticker="AVGO"))
+    assert n.handle(rec("b", "2026-12-09T15:01:00+00:00", ticker="AVGO"))
+    assert sent == [False, True]   # el segundo, pasado el tope, en silencio

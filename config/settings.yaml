@@ -68,9 +68,13 @@ daily_summary:                    # resumen del cierre a Telegram (🧪 PRUEBA),
   enabled: true
   until: "2026-12-11"             # último día (de Nueva York) en que se envía; desde el 14, tiempo real
   notional_usd: 1000              # cifra ilustrativa para "cuánto habrías ganado"; no es un tamaño de posición
+portfolio:                        # valores en los que David tiene posición (él avisa si cambian)
+  held: [AVGO, AMD, NVDA]         # sus avisos van siempre como URGENTE (con sonido, dentro del tope
+                                  # alerts.max_urgent_per_day) y los negativos dan zona para reducir
 live_alerts:                      # avisos en tiempo real a Telegram (twn/live.py), pedido por David el 2026-12-08
   enabled: true
-  since: "2026-12-14"             # primer día (de Nueva York) en que se envían
+  since: "2026-12-14"             # primer día (de Nueva York) en que se envían todos
+  held_since: "2026-12-09"        # antes de since, solo los de portfolio.held (resultados de NVDA y AVGO)
   pre_open_min: 330               # el ciclo empieza 5 h 30 min antes de la apertura (4:00 NY, 10:00 Madrid)
   post_close_min: 240             # y acaba 4 h después del cierre (20:00 NY, 02:00 Madrid)
   max_per_day: 15                 # tope de avisos al día (los urgentes, además, con alerts.max_urgent_per_day)
