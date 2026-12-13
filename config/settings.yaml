@@ -60,14 +60,39 @@ llm:                              # clasificador de titulares (Fase 2). Solo cla
   min_confidence: 0.6             # por debajo, la noticia no cuenta como relevante
   cache_path: data/llm_cache.db   # titulares ya clasificados (no se vuelven a pagar)
   ollama_host: http://localhost:11434  # solo para modelos "ollama:..."
-  max_usd_per_day: 0.05           # tope de gasto estimado en Claude por día (UTC); 0 = sin tope.
+  max_usd_per_day: 0.10           # tope de gasto estimado en Claude por día (UTC); 0 = sin tope.
+                                  # 0,05 → 0,10 el 2026-12-13: la exploración del NASDAQ-100, las 8-K
+                                  # y las lecciones añaden llamadas (con Haiku, unos 3 $/mes como mucho)
                                   # Al llegar, el ciclo sigue solo con el prefiltro hasta mañana
   pause_hours_on_billing_error: 1 # sin crédito o clave inválida: no se llama a Claude en 1 h
   spend_path: data/llm_spend.json # gasto de hoy y pausa (fuera de Git)
 daily_summary:                    # resumen del cierre a Telegram (🧪 PRUEBA), pedido por David el 2026-12-08
   enabled: true
-  until: "2026-12-22"             # último día (de Nueva York) en que se envía: dos semanas de prueba
+  until: "2026-12-11"             # último día (de Nueva York) en que se envía; desde el 14, tiempo real
   notional_usd: 1000              # cifra ilustrativa para "cuánto habrías ganado"; no es un tamaño de posición
+portfolio:                        # valores en los que David tiene posición (él avisa si cambian)
+  held: [AVGO, AMD, NVDA]         # sus avisos van siempre como URGENTE (con sonido, dentro del tope
+                                  # alerts.max_urgent_per_day) y los negativos dan zona para reducir
+live_alerts:                      # avisos en tiempo real a Telegram (twn/live.py), pedido por David el 2026-12-08
+  enabled: true
+  since: "2026-12-14"             # primer día (de Nueva York) en que se envían todos
+  held_since: "2026-12-09"        # antes de since, solo los de portfolio.held (resultados de NVDA y AVGO)
+  pre_open_min: 330               # el ciclo empieza 5 h 30 min antes de la apertura (4:00 NY, 10:00 Madrid)
+  post_close_min: 240             # y acaba 4 h después del cierre (20:00 NY, 02:00 Madrid)
+  max_per_day: 15                 # tope de avisos al día (los urgentes, además, con alerts.max_urgent_per_day)
+  cooldown_min: 60                # misma empresa y misma dirección: no se repite antes de 60 min
+learning:                         # aprendizaje con lo que pasó tras cada aviso (twn/learning.py), pedido por David el 2026-12-13
+  enabled: true                   # lecciones al clasificador y acierto real en cada aviso
+  fail_below: 0.45                # un tipo de noticia que acierta menos que esto (con N >= alerts.min_n_reliable)
+                                  # deja de sonar: llega en silencio y con "⚠️ viene fallando"
+  max_examples: 4                 # fallos y aciertos recientes que ve el LLM en su prompt
+  weekly_report: true             # los viernes, informe de aciertos a Telegram
+explore:                          # oportunidades en el NASDAQ-100 fuera de la lista (twn/universe.py), pedido por David el 2026-12-13
+  enabled: true
+  per_cycle: 15                   # empresas consultadas por ciclo, rotando (Finnhub gratis: 60 llamadas/min)
+  min_confidence: 0.8             # solo noticias con confianza alta del clasificador
+  max_per_day: 5                  # tope de avisos de exploración al día (dentro de live_alerts.max_per_day)
+  skip_event_types: [analista, otro]   # opiniones y cajón de sastre no cuentan como oportunidad
 schedule:
   timezone: Europe/Madrid
   digest_times: ["15:00", "22:00"]

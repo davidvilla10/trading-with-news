@@ -65,4 +65,4 @@ def test_sin_credenciales_no_envia():
 
 def test_print_sin_etiquetas():
     txt = plain(trial_text(RECS[0], 20))
-    assert "<b>" not in txt and "PRUEBA" in txt and "Noticia:" in txt
+    assert "<b>" not in txt and "PRUEBA" in txt and "NOTICIA:" in txt

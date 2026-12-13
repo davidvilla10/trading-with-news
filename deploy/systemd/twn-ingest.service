@@ -1,5 +1,5 @@
 [Unit]
-Description=trading-with-news: ciclo en modo sombra (sin envíos)
+Description=trading-with-news: ciclo en modo sombra (avisos en tiempo real desde live_alerts.since)
 After=network-online.target ollama.service
 Wants=network-online.target
 

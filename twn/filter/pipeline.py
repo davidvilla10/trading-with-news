@@ -11,14 +11,15 @@ from twn.filter.llm import (DEFAULT_EFFORT, DEFAULT_MODEL, ESCALATE_BELOW, PROMP
 from twn.filter.prefilter import near_duplicate, prefilter, title_tokens
 
 
-def screen(items: list[dict], ticker: str) -> tuple[list[dict], Counter]:
+def screen(items: list[dict], ticker: str,
+           aliases: dict[str, list[str]] | None = None) -> tuple[list[dict], Counter]:
     """Aplica el prefiltro y quita copias casi literales (gratis, antes de pagar el LLM).
 
     Devuelve (los que pasan, recuento de motivos de descarte).
     """
     kept, dropped, seen = [], Counter(), []
     for it in items:
-        v = prefilter(it["title"], it.get("summary", ""), ticker)
+        v = prefilter(it["title"], it.get("summary", ""), ticker, aliases)
         if not v.keep:
             dropped[v.reason] += 1
         elif near_duplicate(it["title"], seen):
@@ -33,7 +34,7 @@ def classify_cached(batch: list[dict], ticker: str, tickers: list[str], *, clien
                     model: str = DEFAULT_MODEL, effort: str = DEFAULT_EFFORT,
                     first_pass_model: str | None = None, cache: LLMCache | None = None,
                     usage: Usage | None = None, summary_chars: int = 500,
-                    escalate_below: float = ESCALATE_BELOW,
+                    escalate_below: float = ESCALATE_BELOW, lessons: str = "",
                     ) -> tuple[dict[str, Classification], Counter, dict]:
     """Clasifica solo lo que no está en caché.
 
@@ -42,6 +43,8 @@ def classify_cached(batch: list[dict], ticker: str, tickers: list[str], *, clien
     que descarta con poca confianza (< escalate_below). Lo que descarta con seguridad se queda
     con su veredicto. Si la primera pasada falla, todo va al modelo final. Devuelve ({id: Classification}, recuento por origen, {id: clave}).
     LLMError se propaga si falla la llamada principal.
+    `lessons` (historial de aciertos y fallos) no entra en la clave de caché: un titular ya
+    clasificado conserva su veredicto aunque las lecciones cambien al día siguiente.
     """
     chain = f"{first_pass_model}>{model}@{escalate_below}" if first_pass_model else model
     chain += f"|v{PROMPT_VERSION}"
@@ -64,7 +67,7 @@ def classify_cached(batch: list[dict], ticker: str, tickers: list[str], *, clien
     if first_pass_model:
         try:
             primera = classify(nuevos, ticker, tickers, client=client, model=first_pass_model,
-                               effort=effort, usage=usage, summary_chars=summary_chars)
+                               effort=effort, usage=usage, summary_chars=summary_chars, lessons=lessons)
         except LLMError:
             origen["primera pasada falló"] += 1   # se clasifica todo con el modelo final
     if primera is not None:
@@ -79,7 +82,7 @@ def classify_cached(batch: list[dict], ticker: str, tickers: list[str], *, clien
         subir = nuevos
     if subir:
         final = classify(subir, ticker, tickers, client=client, model=model, effort=effort,
-                         usage=usage, summary_chars=summary_chars)
+                         usage=usage, summary_chars=summary_chars, lessons=lessons)
         res.update(final)
         origen[model] += len(final)
     if cache:
@@ -87,6 +90,27 @@ def classify_cached(batch: list[dict], ticker: str, tickers: list[str], *, clien
             if it["id"] in res:
                 cache.put_class(keys[it["id"]], res[it["id"]])
     return res, origen, keys
+
+
+SEC_SUMMARY_CHARS = 1500   # extracto del comunicado de una 8-K/6-K que ve el LLM
+
+
+def classify_filing(ticker: str, title: str, excerpt: str, tickers: list[str], *, client,
+                    model: str = DEFAULT_MODEL, effort: str = DEFAULT_EFFORT,
+                    cache: LLMCache | None = None, usage: Usage | None = None,
+                    lessons: str = "") -> Classification | None:
+    """Clasifica una presentación de la SEC con su extracto. None si el LLM falla o no responde.
+
+    Un fallo no corta nada: quien llama sigue con la presentación como información (neutral).
+    """
+    batch = [{"id": "0", "title": title, "summary": excerpt, "publisher": "SEC EDGAR"}]
+    try:
+        res, _, _ = classify_cached(batch, ticker, tickers, client=client, model=model, effort=effort,
+                                    cache=cache, usage=usage, summary_chars=SEC_SUMMARY_CHARS,
+                                    lessons=lessons)
+    except LLMError:
+        return None
+    return res.get("0")
 
 
 def grouped_cached(rel: list[dict], ticker: str, keys: dict[str, str], *, client, model: str,
@@ -108,7 +132,8 @@ def dry_report(items: list[dict], ticker: str, tickers: list[str], *, client=Non
                model: str | None = None, effort: str | None = None,
                min_confidence: float = 0.0, usage: Usage | None = None,
                first_pass_model: str | None = None, cache: LLMCache | None = None,
-               escalate_below: float = ESCALATE_BELOW, on_event=None) -> list[str]:
+               escalate_below: float = ESCALATE_BELOW, on_event=None, lessons: str = "",
+               aliases: dict[str, list[str]] | None = None) -> list[str]:
     """Líneas para imprimir en --dry-run. Con client, clasifica lo que pasa el prefiltro.
 
     Los titulares relevantes del mismo hecho se agrupan en un paso aparte y se muestran juntos:
@@ -117,8 +142,9 @@ def dry_report(items: list[dict], ticker: str, tickers: list[str], *, client=Non
     Un fallo del LLM se anota en una línea y no corta nada.
     Con `on_event(c, item)`, se llama una vez por evento relevante (su mejor titular) con
     confianza >= min_confidence; lo usa el modo sombra.
+    `aliases`: nombres de la empresa para el prefiltro (exploración fuera de la lista).
     """
-    kept, dropped = screen(items, ticker)
+    kept, dropped = screen(items, ticker, aliases)
     lines = [f"[{ticker}] FH {it['published_at']} {it.get('publisher') or ''}: {it['title'][:90]}"
              for it in kept]
     if dropped:
@@ -131,7 +157,8 @@ def dry_report(items: list[dict], ticker: str, tickers: list[str], *, client=Non
     try:
         res, origen, keys = classify_cached(batch, ticker, tickers, client=client, model=model,
                                             effort=effort, first_pass_model=first_pass_model,
-                                            cache=cache, usage=usage, escalate_below=escalate_below)
+                                            cache=cache, usage=usage, escalate_below=escalate_below,
+                                            lessons=lessons)
     except LLMUnavailable:
         return lines   # sin crédito o tope diario: el aviso ya salió una vez; solo prefiltro
     except LLMError as e:

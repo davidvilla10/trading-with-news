@@ -14,7 +14,7 @@ Diseño completo: documento "trading-with-news: diseño v1" (Claude Docs).
     conda create -n twn python=3.12 -y && conda activate twn
     pip install -r requirements.txt
     copy .env.example .env      # rellena token, chat id, SEC_USER_AGENT y FINNHUB_API_KEY
-    pytest -q                   # debe dar 210 passed
+    pytest -q                   # debe dar 254 passed
     python send_test.py         # mensaje de prueba a Telegram
     python run_ingest.py --dry-run
     python diag_finnhub.py      # si Finnhub no responde: dónde se corta (no muestra la clave)
@@ -74,7 +74,18 @@ rentabilidad anormal frente a QQQ en gap, d0, d1 y d5, y train/test cronológico
   % frente al precio del aviso y ganancia o pérdida hipotética por cada `daily_summary.notional_usd`
   (cifra ilustrativa, no un tamaño). Con velas de 5 min de Yahoo dice si el precio bajó a la zona
   de compra **después** del aviso. Los negativos no sugieren cortos: solo si acertó la dirección.
-  Activo hasta `daily_summary.until` (hoy 2026-12-22); `enabled: false` lo apaga.
+  Activo hasta `daily_summary.until` (hoy 2026-12-11); `enabled: false` lo apaga.
+- **Tiempo real** (`twn/live.py`): desde `live_alerts.since` (2026-12-14) el servidor lanza el ciclo
+  con `--live` y envía cada aviso sombra nuevo con dirección en cuanto sale, también en premercado
+  y tras el cierre (ventana de 4:00 a 20:00 en Nueva York: 10:00 a 02:00 en Madrid casi todo el año;
+  lo publicado de noche llega a las 10:00, con su antigüedad). Prioridad con `twn/priority.py`: solo
+  suena lo urgente (mercado abierto, noticia fresca, tipo urgente y movimiento ≥ `alerts.min_move_pct`,
+  máximo `alerts.max_urgent_per_day`); el resto llega en silencio. Tope de `live_alerts.max_per_day`
+  avisos al día y sin repetir empresa y dirección en `cooldown_min`. Negativos: nunca cortos.
+- **Valores en cartera** (`portfolio.held`, hoy AVGO, AMD y NVDA): sus avisos van siempre como
+  URGENTE (con sonido), a cualquier hora, incluidas las presentaciones de la SEC sin dirección
+  (resultados), sin tope diario ni espera; solo el tope de urgentes los pasa a silencio. Los negativos
+  dan zona para reducir. Ya activos desde `live_alerts.held_since` (2026-12-09); el resumen los marca 📌.
 - **Precio** (`twn/prices.py`): último precio, cierre anterior y volatilidad diaria desde Yahoo
   (sin clave). Con el mercado abierto, un precio de hace más de 20 min sale como desfasado.
 - **Rango** (`twn/ranges.py`), calculado en código; el LLM solo da la dirección:
@@ -99,6 +110,29 @@ rentabilidad anormal frente a QQQ en gap, d0, d1 y d5, y train/test cronológico
   (el acierto de dirección se mide con ella, para que una subida general como el rally de
   diciembre no cuente como acierto; diciembre sale aparte), si cerró dentro
   del rango típico y si tocó el stop (con cierres diarios), siempre con N.
+
+## Aprendizaje, exploración del NASDAQ-100 y 8-K con LLM (pedido el 2026-12-13)
+    python run_learn.py              # evalúa los avisos ya cerrados y actualiza las lecciones (no envía)
+    python run_learn.py --send       # además manda el informe semanal a tu Telegram
+- **¿Aprende el LLM?** No se reentrena: aprende por el prompt y por reglas en código
+  (`twn/learning.py`). Cada aviso, cuando cierra el día siguiente, se guarda con su predicción
+  y su resultado en `data/learning/evaluations.jsonl`. Función de error: acierto de dirección
+  frente a QQQ, magnitud real frente a la prevista y Brier score de la confianza, por tipo de
+  noticia, momento (premercado / sesión / tras el cierre), tipo de empresa, confianza y origen.
+  - **Lecciones:** un resumen de ese historial con fallos y aciertos recientes va en el prompt
+    del clasificador (`data/learning/lessons.json`), que ajusta su confianza con él.
+  - **Calibración en código:** cada aviso dice "🎯 En noticias así acierta X% (N)". Un tipo de
+    noticia que acierta menos de `learning.fail_below` con N fiable deja de sonar.
+  - **Informe semanal** (viernes): acierto, Brier, magnitud y "con lecciones / sin lecciones".
+  - Sin look-ahead: solo cuenta lo que ya cerró antes de cada momento.
+- **Exploración** (`explore`, `twn/universe.py`): cada ciclo consulta también 15 empresas del
+  NASDAQ-100 fuera de tu lista, rotando, y avisa (🔭, en silencio, máx. `explore.max_per_day`)
+  solo de oportunidades de compra con confianza alta. Nunca cortos.
+- **8-K y 6-K con LLM** (`twn/ingest/edgar_text.py`): se lee el comunicado adjunto (EX-99.1)
+  y el clasificador da dirección y confianza; si algo falla, sale neutral como antes.
+- **Formato del aviso** (`twn/telegram_format.py`, formato "A" elegido por David): semáforo
+  arriba, NOTICIA, precio con lo que ya se ha movido, qué hacer ahora, stop, **alertas para tu
+  bróker** (compra, stop y objetivo, o reducir si tienes posición) y acierto real del bot.
 
 ## Crear el bot
 1. En Telegram, habla con @BotFather, /newbot, copia el token a `.env`.

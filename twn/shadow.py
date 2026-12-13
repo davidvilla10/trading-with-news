@@ -34,13 +34,17 @@ def record_key(ticker: str, source: str, title: str) -> str:
 def make_record(*, ticker: str, source: str, title: str, published_at: str | None,
                 direction: str, confidence: float | None, event_type: str | None,
                 reason: str, snap: Snapshot, rng: dict, created_utc: datetime,
-                url: str | None = None) -> dict:
+                url: str | None = None, explore: bool = False,
+                lessons: str | None = None) -> dict:
     return {
         "key": record_key(ticker, source, title), "created_utc": created_utc.isoformat(),
         "ticker": ticker, "source": source, "title": title, "published_at": published_at,
         "direction": direction, "confidence": confidence, "event_type": event_type,
         "reason": reason, "price_time_utc": snap.price_time_utc.isoformat(),
         "ref_day": snap.ref_day, "range": rng, "url": url,
+        # explore: empresa del NASDAQ-100 fuera de la lista; lessons: id de las lecciones que
+        # tenía el clasificador (twn.learning), para medir si aprender mejora el acierto.
+        "explore": explore, "lessons": lessons,
     }
 
 
@@ -144,7 +148,8 @@ def evaluate_record(rec: dict, bars: list[Bar], bench: dict | None = None) -> di
         stop_tocado = any(b.close <= rng["stop"] for b in after[:EVAL_HORIZON + 1])
     return {"key": rec["key"], "ticker": rec["ticker"], "direction": rec["direction"],
             "action": rng["action"], "created_utc": rec["created_utc"],
-            "d0_day": d0.day.isoformat(), "ret_d0": r0, "ret_d1": r1,
+            "d0_day": d0.day.isoformat(), "known_utc": d1.close_utc.isoformat(),
+            "ret_d0": r0, "ret_d1": r1,
             "abn_d0": abn0, "abn_d1": abn1, "bench_d1": bench_d1,
             "acierta": acierta, "en_rango": en_rango, "stop_tocado": stop_tocado}
 
@@ -227,10 +232,12 @@ class ShadowRunner:
 
     def __init__(self, cfg: dict, log: ShadowLog, events: list[dict], *,
                  snapshot_fn=fetch_snapshot, clock=now_utc, out=print,
-                 held: set[str] | None = None):
+                 held: set[str] | None = None, on_record=None):
         self.cfg, self.log, self.events = cfg, log, events
         self.snapshot_fn, self.clock, self.out = snapshot_fn, clock, out
         self.held = held or set()
+        self.on_record = on_record   # p. ej. twn.live.LiveNotifier.handle (avisos en tiempo real)
+        self.lessons_id: str | None = None   # id de las lecciones del clasificador (twn.learning)
         self.min_n = cfg["alerts"]["min_n_reliable"]
         self.stop_pct = cfg["risk"]["suggested_stop_pct"]   # solo se lee
         self._snaps: dict[str, Snapshot | None] = {}
@@ -247,7 +254,7 @@ class ShadowRunner:
     def handle(self, *, ticker: str, source: str, title: str, published_at: str | None,
                direction: str, group: str | None, confidence: float | None = None,
                event_type: str | None = None, reason: str = "",
-               url: str | None = None) -> dict | None:
+               url: str | None = None, explore: bool = False) -> dict | None:
         """Aviso sombra para una noticia ya clasificada. None si ya estaba, es vieja o no hay precio."""
         if self.log.seen(record_key(ticker, source, title)):
             return None
@@ -271,7 +278,13 @@ class ShadowRunner:
                             event_type=event_type, confidence=confidence)
         rec = make_record(ticker=ticker, source=source, title=title, published_at=published_at,
                           direction=direction, confidence=confidence, event_type=event_type,
-                          reason=reason, snap=snap, rng=rng, created_utc=now, url=url)
+                          reason=reason, snap=snap, rng=rng, created_utc=now, url=url,
+                          explore=explore, lessons=self.lessons_id)
         self.log.append(rec)
         self.out(shadow_text(rec, self.min_n))
+        if self.on_record is not None:
+            try:
+                self.on_record(rec)
+            except Exception as e:   # un fallo del envío no para el ciclo
+                self.out(f"[{ticker}] tiempo real: error {type(e).__name__}: {e}")
         return rec

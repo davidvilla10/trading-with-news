@@ -18,6 +18,7 @@ from html import unescape
 from twn.config import ROOT, load_env, load_settings
 from twn.daily_summary import (bench_move, build_summary, daily_bars, day_prices, in_period,
                                ny_today, session_alerts)
+from twn.live import held_tickers
 from twn.market_hours import regular_session
 from twn.shadow import ShadowLog
 from twn.telegram_bot import send_message
@@ -48,7 +49,8 @@ alerts = session_alerts(records, day)
 print(f"{day}: {len(alerts)} avisos sombra en la sesión (de {len(records)} guardados en total)")
 prices = {t: day_prices(t, day, daily_fn=daily_bars) for t in sorted({a["ticker"] for a in alerts})}
 msgs = build_summary(day, alerts, prices, notional=float(ds.get("notional_usd", 1000)),
-                     min_n=cfg["alerts"]["min_n_reliable"], bench=bench_move(day))
+                     min_n=cfg["alerts"]["min_n_reliable"], bench=bench_move(day),
+                     held=held_tickers(cfg))
 
 texto = "\n\n".join(unescape(re.sub(r"<[^>]+>", "", m)) for m in msgs)
 print(texto)
