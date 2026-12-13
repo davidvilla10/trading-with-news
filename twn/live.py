@@ -16,6 +16,12 @@ Reglas, todas en código:
 - Tope diario de avisos (`live_alerts.max_per_day`) y tope de urgentes (`alerts.max_urgent_per_day`).
 - Una misma empresa con la misma dirección no se repite antes de `cooldown_min` minutos.
 - Nunca cortos: un aviso negativo sin posición dice "no comprar", no "vender en corto".
+- Aprendizaje (twn.learning, pedido por David el 2026-12-13): el aviso dice cuánto acierta de
+  verdad el bot en ese tipo de noticia, y un tipo que viene fallando con N fiable no suena
+  (baja de urgente a silencioso). Los valores en cartera no cambian.
+- Exploración del NASDAQ-100 (sección `explore`): solo oportunidades de compra (positivas, con
+  zona de compra), con confianza >= explore.min_confidence, sin opiniones de analistas, en
+  silencio y con su propio tope diario (explore.max_per_day).
 - Solo al chat autorizado (TELEGRAM_CHAT_ID). El token nunca se imprime.
 """
 from __future__ import annotations
@@ -66,7 +72,8 @@ def session_label(t_utc: datetime) -> str:
     return "mercado abierto"
 
 
-def live_text(rec: dict, priority: str, min_n: int, held: bool = False) -> str:
+def live_text(rec: dict, priority: str, min_n: int, held: bool = False,
+              badge: str | None = None) -> str:
     t = datetime.fromisoformat(rec["created_utc"])
     head = (f"{HEADERS.get(priority, HEADERS['relevant'])}{' · 📌 en cartera' if held else ''} · "
             f"{session_label(t)} · "
@@ -80,14 +87,14 @@ def live_text(rec: dict, priority: str, min_n: int, held: bool = False) -> str:
                 head += f" · noticia de hace {min_:.0f} min"
         except (ValueError, TypeError):
             pass
-    return f"{head}\n\n{format_alert_html(rec, min_n, test=False)}"
+    return f"{head}\n\n{format_alert_html(rec, min_n, test=False, badge=badge)}"
 
 
 class LiveNotifier:
     """Decide y envía los avisos en tiempo real. Guarda lo enviado en un JSONL (fuera de Git)."""
 
     def __init__(self, cfg: dict, *, token: str, chat_id: str, send_fn, state_path: str | Path,
-                 out=print):
+                 out=print, calibration=None):
         if not token or not chat_id:
             raise ValueError("Falta TELEGRAM_BOT_TOKEN o TELEGRAM_CHAT_ID")
         lc = cfg.get("live_alerts") or {}
@@ -98,6 +105,8 @@ class LiveNotifier:
         self.cooldown = timedelta(minutes=float(lc.get("cooldown_min", 60)))
         self.min_n = cfg["alerts"]["min_n_reliable"]
         self.held = held_tickers(cfg)
+        self.calibration = calibration   # twn.learning.Calibration o None
+        self.explore = cfg.get("explore") or {}
 
     def _sent(self) -> list[dict]:
         if not self.path.exists():
@@ -123,6 +132,8 @@ class LiveNotifier:
         sent = self._sent()
         de_hoy = [s for s in sent
                   if datetime.fromisoformat(s["sent_utc"]).astimezone(MADRID_TZ).date() == hoy]
+        if rec.get("explore") and not held:
+            return self._decide_explore(rec, de_hoy)
         urgentes = sum(s["priority"] == "urgent" for s in de_hoy)
         if held:   # en cartera: siempre urgente, salvo pasado el tope de urgentes
             if urgentes >= self.cfg["alerts"]["max_urgent_per_day"]:
@@ -148,7 +159,36 @@ class LiveNotifier:
                           is_new=True, age_seconds=edad, market_open=is_market_open(now),
                           price_move_pct=rec["range"].get("moved", 0.0) * 100)
         prio = classify_priority(ctx, self.cfg, urgent_today=urgentes)
-        return None if prio == "suppressed" else prio
+        if prio == "suppressed":
+            return None
+        if prio == "urgent" and self.calibration is not None \
+                and self.calibration.failing(rec.get("event_type")):
+            self.out(f"[{rec['ticker']}] tiempo real: «{rec.get('event_type')}» viene fallando; va en silencio")
+            return "relevant"
+        return prio
+
+    def _decide_explore(self, rec: dict, de_hoy: list[dict]) -> str | None:
+        """Fuera de la lista: solo oportunidades de compra claras, en silencio y con tope propio."""
+        ec, t = self.explore, rec["ticker"]
+        if not ec.get("enabled", False):
+            return None
+        if rec.get("direction") != "positive" or rec["range"].get("action") != "zona_compra":
+            return None
+        if (rec.get("confidence") or 0) < float(ec.get("min_confidence", 0.8)):
+            return None
+        if rec.get("event_type") in set(ec.get("skip_event_types", ["analista", "otro"])):
+            return None
+        if self.calibration is not None and self.calibration.failing(rec.get("event_type")):
+            self.out(f"[{t}] exploración: «{rec.get('event_type')}» viene fallando; no se envía")
+            return None
+        if sum(bool(s.get("explore")) for s in de_hoy) >= int(ec.get("max_per_day", 5)):
+            self.out(f"[{t}] exploración: tope de {ec.get('max_per_day', 5)} avisos hoy")
+            return None
+        if len(de_hoy) >= self.max_per_day:
+            return None
+        if any(s["ticker"] == t for s in de_hoy):
+            return None   # una empresa de fuera, como mucho una vez al día
+        return "relevant"
 
     def handle(self, rec: dict) -> bool:
         """Envía el aviso si toca. Un fallo de envío se registra y no para el ciclo."""
@@ -156,7 +196,10 @@ class LiveNotifier:
         if prio is None:
             return False
         try:
-            self.send_fn(self.token, self.chat_id, live_text(rec, prio, self.min_n, rec["ticker"] in self.held),
+            badge = (self.calibration.badge(rec.get("event_type"))
+                     if self.calibration is not None else None)
+            self.send_fn(self.token, self.chat_id,
+                         live_text(rec, prio, self.min_n, rec["ticker"] in self.held, badge=badge),
                          silent=prio != "urgent", parse_mode="HTML")
         except Exception as e:
             self.out(f"[{rec['ticker']}] tiempo real: no se pudo enviar: {type(e).__name__}: "
@@ -166,6 +209,7 @@ class LiveNotifier:
         with open(self.path, "a", encoding="utf-8") as f:
             f.write(json.dumps({"key": rec["key"], "ticker": rec["ticker"],
                                 "direction": rec["direction"], "priority": prio,
+                                "explore": bool(rec.get("explore")),
                                 "sent_utc": rec["created_utc"]}) + "\n")
         self.out(f"[{rec['ticker']}] tiempo real: enviado ({prio})")
         return True

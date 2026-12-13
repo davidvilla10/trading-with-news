@@ -21,16 +21,30 @@ def rec(**kw):
     return base
 
 
-def test_formato_con_etiquetas_en_negrita():
-    t = format_alert_html(rec(), 20)
+def test_formato_a_semaforo_con_alertas_de_broker():
+    t = format_alert_html(rec(range=rng(price=140.0, moved=0.018)), 20, badge="🎯 En noticias así acierta 64% (N=25)")
     assert t.startswith(TEST_HEADER)
-    for etiqueta in ("📰 Noticia:", "💡 Por qué importa:", "💵 Precio:", "🛒 Zona de compra:",
-                     "🚫 No perseguir por encima de:", "🛑 Stop:"):
-        assert f"<b>{etiqueta}</b>" in t
-    assert "🟢 <b>Nvidia (NVDA)</b> · noticia positiva" in t
-    assert "136,38 $ – 140,02 $" in t and "confianza 82%" in t
-    assert "131,87 $ (-5,0%)" in t and "⚠️" in t
-    assert "<i>N=42 · histórico «1.01 acuerdo material» · orientativo, la decisión es tuya</i>" in t
+    assert "🟢 <b>COMPRA POSIBLE · Nvidia (NVDA)</b>" in t
+    assert "📰 <b>NOTICIA:</b> Nvidia signs" in t and "💡 <b>Por qué importa:</b> Contrato" in t
+    assert "💵 140,00 $ (ya se ha movido +1,8% hoy) · lo normal tras algo así: ±3,5%" in t
+    assert "👉 <b>Se puede entrar ya, hasta 140,02 $</b> · mejor si baja a 136,38 $" in t
+    assert "🛑 Stop 131,87 $ (-5,8%)" in t and "⚠️" in t
+    assert "🚨 <b>Alertas para tu bróker</b>" in t
+    assert " · Compra: si baja a 136,38" in t
+    assert " · Venta (stop): si cae a 131,87" in t
+    assert " · Venta (objetivo): si sube a 143,67 (ahí la noticia ya suele estar descontada)" in t
+    assert "🎯 En noticias así acierta 64% (N=25) · confianza media" in t
+    assert "<i>acuerdo · N=42 · histórico «1.01 acuerdo material» · orientativo, la decisión es tuya</i>" in t
+
+
+def test_reducir_con_posicion_y_exploracion():
+    r = rng(action="zona_reducir", reduce_low=130.0, reduce_high=141.0, stop=None)
+    t = format_alert_html(rec(direction="negative", range=r), 20, test=False)
+    assert "NOTICIA NEGATIVA" in t and "tienes posición" in t
+    assert " · Venta (reducir): si sube a 141,00" in t and " · Venta (stop): si cae a 130,00" in t
+    t = format_alert_html(rec(ticker="AMAT", explore=True), 20, test=False)
+    assert t.startswith("🔭 <b>Fuera de tu lista</b> · NASDAQ-100 · semiconductores")
+    assert "Applied Materials (AMAT)" in t
 
 
 def test_escapa_texto_de_terceros():
@@ -47,8 +61,10 @@ def test_poco_fiable_y_sin_prueba():
 def test_negativa_sin_posicion_y_ya_descontado():
     t = format_alert_html(rec(direction="negative", range=rng(action="sin_accion")), 20)
     assert "🔴" in t and "cortos están bloqueados" in t and "Zona de compra" not in t
+    assert "Alertas para tu bróker" not in t   # nada que vigilar sin posición
     t = format_alert_html(rec(range=rng(action="ya_descontado")), 20)
-    assert "no perseguir por encima de 143,67 $" in t
+    assert "Ya ha subido demasiado: no perseguir" in t and "143,67 $" in t
+    assert " · Compra: si vuelve a bajar a 143,67" in t
 
 
 def test_miles_con_punto():

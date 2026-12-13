@@ -48,7 +48,7 @@ def test_urgente_suena_y_premercado_en_silencio(tmp_path):
     assert n.handle(rec("b", "2026-12-14T12:00:00+00:00", ticker="AMD"))
     assert sent[-1][2] is True and "premercado" in sent[-1][1] and "URGENTE" not in sent[-1][1]
     assert all(c == "42" for c, _, _ in sent)
-    assert "PRUEBA" not in sent[0][1] and "Zona de compra" in sent[0][1]
+    assert "PRUEBA" not in sent[0][1] and "COMPRA POSIBLE" in sent[0][1]
 
 
 def test_neutral_no_se_envia(tmp_path):

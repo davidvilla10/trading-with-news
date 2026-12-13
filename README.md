@@ -14,7 +14,7 @@ Diseño completo: documento "trading-with-news: diseño v1" (Claude Docs).
     conda create -n twn python=3.12 -y && conda activate twn
     pip install -r requirements.txt
     copy .env.example .env      # rellena token, chat id, SEC_USER_AGENT y FINNHUB_API_KEY
-    pytest -q                   # debe dar 210 passed
+    pytest -q                   # debe dar 254 passed
     python send_test.py         # mensaje de prueba a Telegram
     python run_ingest.py --dry-run
     python diag_finnhub.py      # si Finnhub no responde: dónde se corta (no muestra la clave)
@@ -110,6 +110,29 @@ rentabilidad anormal frente a QQQ en gap, d0, d1 y d5, y train/test cronológico
   (el acierto de dirección se mide con ella, para que una subida general como el rally de
   diciembre no cuente como acierto; diciembre sale aparte), si cerró dentro
   del rango típico y si tocó el stop (con cierres diarios), siempre con N.
+
+## Aprendizaje, exploración del NASDAQ-100 y 8-K con LLM (pedido el 2026-12-13)
+    python run_learn.py              # evalúa los avisos ya cerrados y actualiza las lecciones (no envía)
+    python run_learn.py --send       # además manda el informe semanal a tu Telegram
+- **¿Aprende el LLM?** No se reentrena: aprende por el prompt y por reglas en código
+  (`twn/learning.py`). Cada aviso, cuando cierra el día siguiente, se guarda con su predicción
+  y su resultado en `data/learning/evaluations.jsonl`. Función de error: acierto de dirección
+  frente a QQQ, magnitud real frente a la prevista y Brier score de la confianza, por tipo de
+  noticia, momento (premercado / sesión / tras el cierre), tipo de empresa, confianza y origen.
+  - **Lecciones:** un resumen de ese historial con fallos y aciertos recientes va en el prompt
+    del clasificador (`data/learning/lessons.json`), que ajusta su confianza con él.
+  - **Calibración en código:** cada aviso dice "🎯 En noticias así acierta X% (N)". Un tipo de
+    noticia que acierta menos de `learning.fail_below` con N fiable deja de sonar.
+  - **Informe semanal** (viernes): acierto, Brier, magnitud y "con lecciones / sin lecciones".
+  - Sin look-ahead: solo cuenta lo que ya cerró antes de cada momento.
+- **Exploración** (`explore`, `twn/universe.py`): cada ciclo consulta también 15 empresas del
+  NASDAQ-100 fuera de tu lista, rotando, y avisa (🔭, en silencio, máx. `explore.max_per_day`)
+  solo de oportunidades de compra con confianza alta. Nunca cortos.
+- **8-K y 6-K con LLM** (`twn/ingest/edgar_text.py`): se lee el comunicado adjunto (EX-99.1)
+  y el clasificador da dirección y confianza; si algo falla, sale neutral como antes.
+- **Formato del aviso** (`twn/telegram_format.py`, formato "A" elegido por David): semáforo
+  arriba, NOTICIA, precio con lo que ya se ha movido, qué hacer ahora, stop, **alertas para tu
+  bróker** (compra, stop y objetivo, o reducir si tienes posición) y acierto real del bot.
 
 ## Crear el bot
 1. En Telegram, habla con @BotFather, /newbot, copia el token a `.env`.

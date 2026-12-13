@@ -23,6 +23,8 @@ POST_CLOSE_MIN = 30
 
 INGEST_ARGS = ("run_ingest.py", "--dry-run", "--llm", "--shadow")
 EVALUATE_ARGS = ("run_shadow.py",)
+LEARN_ARGS = ("run_learn.py",)
+REPORT_WEEKDAY = 4   # viernes (en Nueva York): informe semanal de aprendizaje
 SUMMARY_ARGS = ("run_daily_summary.py",)
 
 
@@ -81,3 +83,13 @@ def summary_command(python: str = sys.executable) -> list[str]:
     """Resumen del cierre (🧪 PRUEBA) al chat autorizado. El periodo activo se decide en
     run_daily_summary.py con la sección daily_summary de settings.yaml."""
     return [python, *SUMMARY_ARGS]
+
+
+def learn_command(now_utc: datetime, cfg: dict, python: str = sys.executable) -> list[str]:
+    """Aprendizaje diario tras la evaluación (twn.learning). Los viernes de Nueva York, con
+    learning.weekly_report activo, añade --send: informe semanal al chat autorizado."""
+    lc = cfg.get("learning") or {}
+    cmd = [python, *LEARN_ARGS]
+    if lc.get("weekly_report", True) and now_utc.astimezone(NY_TZ).weekday() == REPORT_WEEKDAY:
+        cmd.append("--send")
+    return cmd
